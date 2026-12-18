@@ -1,0 +1,63 @@
+[
+  {
+    "room": "NC141",
+    "building": "Nalanda Classroom Complex",
+    "capacity": 120,
+    "occupied_slots": [
+      {"day": "Monday", "start": "09:00", "end": "09:55", "course_code": "EE21101"},
+      {"day": "Monday", "start": "11:00", "end": "11:55", "course_code": "CH21203"},
+      {"day": "Wednesday", "start": "11:00", "end": "11:55", "course_code": "CH21203"}
+    ]
+  },
+  {
+    "room": "NC314",
+    "building": "Nalanda Classroom Complex",
+    "capacity": 90,
+    "occupied_slots": [
+      {"day": "Monday", "start": "10:00", "end": "10:55", "course_code": "CH21202"},
+      {"day": "Tuesday", "start": "14:00", "end": "15:55", "course_code": "CH21205"}
+    ]
+  },
+  {
+    "room": "NR222",
+    "building": "Nalanda Classroom Complex",
+    "capacity": 150,
+    "occupied_slots": [
+      {"day": "Monday", "start": "08:00", "end": "09:55", "course_code": "MA20205"},
+      {"day": "Thursday", "start": "10:00", "end": "10:55", "course_code": "MA20205"}
+    ]
+  },
+  {
+    "room": "V1",
+    "building": "Vikramshila Complex",
+    "capacity": 250,
+    "occupied_slots": [
+      {"day": "Monday", "start": "10:00", "end": "11:55", "course_code": "CS10003"},
+      {"day": "Wednesday", "start": "15:00", "end": "16:55", "course_code": "PH11003"}
+    ]
+  },
+  {
+    "room": "V2",
+    "building": "Vikramshila Complex",
+    "capacity": 250,
+    "occupied_slots": [
+      {"day": "Tuesday", "start": "09:00", "end": "10:55", "course_code": "MA11003"}
+    ]
+  },
+  {
+    "room": "F116",
+    "building": "Main Building",
+    "capacity": 80,
+    "occupied_slots": [
+      {"day": "Monday", "start": "14:00", "end": "14:55", "course_code": "HS20001"}
+    ]
+  },
+  {
+    "room": "F142",
+    "building": "Main Building",
+    "capacity": 100,
+    "occupied_slots": [
+      {"day": "Friday", "start": "10:00", "end": "11:55", "course_code": "ME21101"}
+    ]
+  }
+]

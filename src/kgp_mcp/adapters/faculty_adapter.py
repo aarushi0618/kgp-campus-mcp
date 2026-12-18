@@ -4,7 +4,9 @@ import json
 import logging
 import os
 import re
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from bs4 import BeautifulSoup
 from playwright.async_api import async_playwright
@@ -25,18 +27,29 @@ class FacultyAdapter(SourceAdapter):
         self.seed_url = "https://www.iitkgp.ac.in/department/AE"
         self.departments = {}
 
-    async def get_entities(self) -> list[CampusEntity]:
+    async def get_entities(self, query: str = "", **kwargs: Any) -> list[CampusEntity]:
         """Override the base method to load parsed models directly from disk."""
         # 1. FAST PATH: Load fully parsed CampusEntity objects instantly
         if os.path.exists(DUMP_FILE):
             logger.info(f"Loading parsed faculty from cache: {DUMP_FILE}")
             with open(DUMP_FILE, encoding="utf-8") as f:
                 data = json.load(f)
-                return [CampusEntity(**item) for item in data]
+            self.last_source_type = "fixture"
+            self.last_fetch = datetime.now(timezone.utc).isoformat()
+            entities = [CampusEntity(**item) for item in data]
+            q = (query or "").strip().lower()
+            if q:
+                return [
+                    e for e in entities
+                    if q in (e.title or "").lower()
+                    or q in (e.description or "").lower()
+                    or q in str(e.metadata.get("department_code", "")).lower()
+                ]
+            return entities
 
         # 2. SLOW PATH: Scrape and parse
         logger.info("No local cache found. Scraping all departments (takes ~40s)...")
-        raw = await self.fetch()
+        raw = await self.fetch(query=query, **kwargs)
         entities = await self.parse(raw)
 
         # 3. Save the parsed Pydantic models to disk
@@ -47,8 +60,15 @@ class FacultyAdapter(SourceAdapter):
 
         return entities
 
-    async def fetch(self) -> list[dict]:
-        """Scrape the raw HTML (only runs if cache is missing)."""
+    async def fetch(self, query: str = "", **kwargs: Any) -> list[dict]:
+        """Load cached faculty JSON or scrape raw HTML if cache is missing."""
+        if os.path.exists(DUMP_FILE):
+            with open(DUMP_FILE, encoding="utf-8") as f:
+                data = json.load(f)
+            self.last_source_type = "fixture"
+            self.last_fetch = datetime.now(timezone.utc).isoformat()
+            return data
+
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(headless=True)
             context = await browser.new_context(ignore_https_errors=True)
@@ -65,6 +85,8 @@ class FacultyAdapter(SourceAdapter):
                 await asyncio.sleep(0.5)
 
             await browser.close()
+            self.last_source_type = "live"
+            self.last_fetch = datetime.now(timezone.utc).isoformat()
             return results
 
     async def _discover_departments(self, context) -> dict:
@@ -110,7 +132,9 @@ class FacultyAdapter(SourceAdapter):
             await page.close()
 
     async def parse(self, raw: list[dict]) -> list[CampusEntity]:
-        """Parse raw HTML into Pydantic models."""
+        """Parse raw HTML (or pre-parsed cached CampusEntity dicts) into Pydantic models."""
+        if raw and isinstance(raw[0], dict) and "entity_type" in raw[0]:
+            return [CampusEntity(**item) for item in raw]
         entities: list[CampusEntity] = []
         for page in raw:
             if not page["html"]:

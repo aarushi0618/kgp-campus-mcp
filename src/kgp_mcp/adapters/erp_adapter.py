@@ -1,7 +1,9 @@
 """ERP Adapter: Reads locally synced department timetables."""
 import json
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from kgp_mcp.adapters.base import SourceAdapter
 from kgp_mcp.models.campus_entity import CampusEntity
@@ -16,16 +18,32 @@ class ERPAdapter(SourceAdapter):
     """Reads the JSON cache created by scripts/erp_full_sync.py."""
     DEFAULT_TTL = 86400
 
-    async def fetch(self) -> dict:
+    async def fetch(self, query: str = "", **kwargs: Any) -> dict:
+        self.last_error = None
         data_path = Path(DATA_FILE)
         if not data_path.exists():
             logger.warning(f"ERP data file not found: {DATA_FILE}")
+            self.last_source_type = "fixture"
+            self.last_fetch = datetime.now(timezone.utc).isoformat()
             return {"department_timetables": []}
 
         try:
             with open(data_path, encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
+            self.last_source_type = "fixture"
+            self.last_fetch = datetime.now(timezone.utc).isoformat()
+            q = (query or "").strip().lower()
+            if q:
+                filtered = [
+                    it for it in data.get("department_timetables", [])
+                    if q in str(it.get("subject_code") or "").lower()
+                    or q in str(it.get("subject_name") or "").lower()
+                    or q in str(it.get("department") or "").lower()
+                ]
+                return {"department_timetables": filtered}
+            return data
         except Exception as e:
+            self.last_error = str(e)
             logger.error(f"Failed to read ERP data file {DATA_FILE}: {e}")
             return {"department_timetables": []}
 

@@ -1,9 +1,7 @@
 """Configuration for all Gymkhana data sources."""
-from typing import Literal, TypedDict
+from typing import TypedDict
 
-EntityType = Literal[
-    "course", "event", "location", "hall", "notice", "calendar_entry", "faculty"
-]
+from kgp_mcp.models.campus_entity import EntityType
 
 
 class GymkhanaSectionConfig(TypedDict):

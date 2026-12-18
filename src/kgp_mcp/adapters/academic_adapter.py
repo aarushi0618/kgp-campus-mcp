@@ -3,7 +3,9 @@ import json
 import logging
 import os
 import re
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from bs4 import BeautifulSoup
 from playwright.async_api import async_playwright
@@ -25,12 +27,15 @@ class AcademicAdapter(SourceAdapter):
         self.base_url = "https://www.iitkgp.ac.in/department/{}/courses"
         self.departments = ["AE", "AG", "AR", "BT", "CH", "CE", "CS", "EE", "EC", "GG", "HS", "MA", "ME", "MT", "MI", "NA", "PH"]
 
-    async def fetch(self) -> list[dict]:
+    async def fetch(self, query: str = "", **kwargs: Any) -> list[dict]:
+        self.last_error = None
         if os.path.exists(DUMP_FILE):
             try:
                 with open(DUMP_FILE, encoding="utf-8") as f:
                     data = json.load(f)
                     if data:
+                        self.last_source_type = "fixture"
+                        self.last_fetch = datetime.now(timezone.utc).isoformat()
                         return data
             except Exception as e:
                 logger.warning(f"Failed to read {DUMP_FILE}: {e}")
@@ -62,6 +67,8 @@ class AcademicAdapter(SourceAdapter):
                                 },
                             })
                     if courses:
+                        self.last_source_type = "fixture"
+                        self.last_fetch = datetime.now(timezone.utc).isoformat()
                         return courses
             except Exception as e:
                 logger.warning(f"Failed to read ERP fallback for courses: {e}")
@@ -84,6 +91,8 @@ class AcademicAdapter(SourceAdapter):
                 finally:
                     await page.close()
             await browser.close()
+        self.last_source_type = "live"
+        self.last_fetch = datetime.now(timezone.utc).isoformat()
         return results
 
     async def parse(self, raw: list[dict]) -> list[CampusEntity]:
@@ -124,4 +133,4 @@ class AcademicAdapter(SourceAdapter):
         return list({e.id: e for e in entities}.values())
 
     def to_campus_entity(self, parsed: dict) -> CampusEntity:
-        return CampusEntity(**parsed)
+        return CampusEntity(**parsed)

@@ -1,0 +1,62 @@
+[
+  {
+    "course_code": "CS60050",
+    "title": "Machine Learning",
+    "department": "CS",
+    "credits": "3",
+    "ltp": "3-0-0",
+    "slot": "F3",
+    "elective_type": "Open Elective",
+    "prerequisites": "MA20205 or equivalent",
+    "professor": "Prof. R. Sen",
+    "description": "Supervised and unsupervised learning, neural networks, kernel methods, and probabilistic models."
+  },
+  {
+    "course_code": "CH21202",
+    "title": "Mass Transfer I",
+    "department": "CH",
+    "credits": "3",
+    "ltp": "3-0-0",
+    "slot": "A3",
+    "elective_type": "Depth Elective",
+    "prerequisites": "CH21201",
+    "professor": "Prof. A. Sharma",
+    "description": "Molecular diffusion, convective mass transfer, absorption, and distillation fundamentals."
+  },
+  {
+    "course_code": "HS30054",
+    "title": "Behavioral Economics",
+    "department": "HS",
+    "credits": "3",
+    "ltp": "3-0-0",
+    "slot": "E3",
+    "elective_type": "Breadth Elective",
+    "prerequisites": "None",
+    "professor": "Prof. P. Mukherjee",
+    "description": "Cognitive biases, prospect theory, nudges, and experimental decision-making."
+  },
+  {
+    "course_code": "AI61002",
+    "title": "Deep Learning Foundations",
+    "department": "AI",
+    "credits": "4",
+    "ltp": "3-1-0",
+    "slot": "F3",
+    "elective_type": "Open Elective",
+    "prerequisites": "Linear Algebra and Python",
+    "professor": "Prof. D. Ghosh",
+    "description": "Convolutional architectures, transformers, optimization, and generative modeling."
+  },
+  {
+    "course_code": "CS21203",
+    "title": "Algorithms - I",
+    "department": "CS",
+    "credits": "4",
+    "ltp": "3-1-0",
+    "slot": "C3",
+    "elective_type": "Minor / Breadth",
+    "prerequisites": "PDS",
+    "professor": "Prof. R. Sen",
+    "description": "Divide and conquer, greedy algorithms, dynamic programming, and graph traversal."
+  }
+]

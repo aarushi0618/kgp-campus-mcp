@@ -1,0 +1,52 @@
+[
+  {
+    "name": "Prof. A. Sharma",
+    "department": "Chemical Engineering",
+    "department_code": "CH",
+    "office": "CH-214",
+    "building": "Chemical Engineering Department",
+    "email": "asharma@che.iitkgp.ac.in",
+    "research_areas": ["Mass Transfer", "Membrane Separation"],
+    "schedule_slots": [
+      {"day": "Monday", "start": "10:00", "end": "10:55", "room": "NC314", "course_code": "CH21202"},
+      {"day": "Wednesday", "start": "10:00", "end": "10:55", "room": "NC314", "course_code": "CH21202"}
+    ]
+  },
+  {
+    "name": "Prof. R. Sen",
+    "department": "Computer Science and Engineering",
+    "department_code": "CS",
+    "office": "CSE-305",
+    "building": "Takshashila Building",
+    "email": "rsen@cse.iitkgp.ac.in",
+    "research_areas": ["Algorithms", "Graph Theory", "Machine Learning"],
+    "schedule_slots": [
+      {"day": "Monday", "start": "15:00", "end": "16:55", "room": "NC323", "course_code": "CS21203"},
+      {"day": "Thursday", "start": "11:00", "end": "11:55", "room": "V2", "course_code": "CS60050"}
+    ]
+  },
+  {
+    "name": "Prof. S. Roy",
+    "department": "Mathematics",
+    "department_code": "MA",
+    "office": "MA-112",
+    "building": "Main Building",
+    "email": "sroy@maths.iitkgp.ac.in",
+    "research_areas": ["Probability", "Stochastic Processes"],
+    "schedule_slots": [
+      {"day": "Monday", "start": "08:00", "end": "09:55", "room": "NR222", "course_code": "MA20205"}
+    ]
+  },
+  {
+    "name": "Prof. P. Mukherjee",
+    "department": "Humanities and Social Sciences",
+    "department_code": "HS",
+    "office": "HS-204",
+    "building": "Main Building",
+    "email": "pmukherjee@hss.iitkgp.ac.in",
+    "research_areas": ["Behavioral Economics", "Public Policy"],
+    "schedule_slots": [
+      {"day": "Monday", "start": "14:00", "end": "14:55", "room": "F116", "course_code": "HS20001"}
+    ]
+  }
+]

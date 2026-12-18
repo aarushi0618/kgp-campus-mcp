@@ -4,7 +4,8 @@ No LLM. Fast, free, structured.
 """
 import logging
 import uuid
-from typing import Literal
+from datetime import datetime, timezone
+from typing import Any, Literal
 
 import httpx
 from tenacity import retry, stop_after_attempt, wait_exponential
@@ -35,7 +36,7 @@ class GymkhanaAPIAdapter(SourceAdapter):
         self._source_url = f"{GYMKHANA_API}/posts"
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10), reraise=True)
-    async def fetch(self) -> dict:
+    async def fetch(self, query: str = "", **kwargs: Any) -> dict:
         all_posts = []
         page = 1
         total_pages = 1
@@ -60,6 +61,8 @@ class GymkhanaAPIAdapter(SourceAdapter):
                 total_pages = pagination.get("totalPages", 1)
                 page += 1
 
+        self.last_source_type = "live"
+        self.last_fetch = datetime.now(timezone.utc).isoformat()
         return {"posts": all_posts}
 
     async def parse(self, raw: dict) -> list[CampusEntity]:

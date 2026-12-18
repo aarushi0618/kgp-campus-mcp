@@ -1,0 +1,74 @@
+[
+  {
+    "topic": "Vikramshila Complex",
+    "slug": "vikramshila_complex",
+    "category": "academic_building",
+    "room_codes": ["V1", "V2", "V3", "V4"],
+    "aliases": ["Vikramshila", "V1", "V2", "V3", "V4", "Kalidas Auditorium"],
+    "summary": "Academic complex on the Scholar's Avenue housing large lecture theatres V1, V2, V3, and V4 along with Kalidas Auditorium and the Gargi/Maitreyi seminar rooms.",
+    "url": "https://wiki.metakgp.org/w/Vikramshila"
+  },
+  {
+    "topic": "Main Building Rooms",
+    "slug": "main_building_rooms",
+    "category": "room_codes",
+    "room_codes": ["F116", "F134", "F142", "S301", "S302"],
+    "aliases": ["Main Building", "F116", "F134", "F142", "F-series", "S-series"],
+    "summary": "IIT Kharagpur Main Building classrooms. F116, F134, and F142 are first-floor lecture halls (F = First Floor) frequently used for core theory classes and midsem/endsem exams; S301-S302 are on the second floor.",
+    "url": "https://wiki.metakgp.org/w/Main_Building"
+  },
+  {
+    "topic": "Nalanda Classroom Complex",
+    "slug": "nalanda_classroom_complex",
+    "category": "academic_building",
+    "room_codes": ["NC141", "NC242", "NC314", "NC323", "NR124", "NR222", "NR321"],
+    "aliases": ["Nalanda", "NC", "NR", "NC141", "NC314", "NR222"],
+    "summary": "Primary undergraduate lecture complex with NC (Nalanda Classroom) and NR (Nalanda Room) numbering across four floors, plus student study lobbies.",
+    "url": "https://wiki.metakgp.org/w/Nalanda_Classroom_Complex"
+  },
+  {
+    "topic": "Nehru Hall of Residence",
+    "slug": "nehru_hall",
+    "category": "hall",
+    "room_codes": [],
+    "aliases": ["Nehru Hall", "NH"],
+    "summary": "One of the oldest undergraduate halls of residence at IIT Kharagpur, located along the Pan Loop near Patel and Azad Halls, known for strong General Championship participation and night canteen.",
+    "url": "https://wiki.metakgp.org/w/Nehru_Hall_of_Residence"
+  },
+  {
+    "topic": "Kharagpur Open Source Society (KOSS)",
+    "slug": "koss",
+    "category": "society",
+    "room_codes": [],
+    "aliases": ["KOSS", "Open Source", "KWoC"],
+    "summary": "Student-run open source community at IIT Kharagpur organising Kharagpur Winter of Code (KWoC), Linux workshops, and MetaKGP open-source projects.",
+    "url": "https://wiki.metakgp.org/w/Kharagpur_Open_Source_Society"
+  },
+  {
+    "topic": "Tikka and Pan Loop Canteens",
+    "slug": "tikka_canteens",
+    "category": "canteen",
+    "room_codes": [],
+    "aliases": ["Tikka", "PFC", "Tech Market", "CCD", "Canteen", "Food"],
+    "summary": "Popular campus eateries: Tikka near the Gymkhana/Pan Loop for rolls and snacks, Pan Loop Food Court (PFC), Cafe Coffee Day (CCD) near Nalanda, and Tech Market restaurants.",
+    "url": "https://wiki.metakgp.org/w/Eateries"
+  },
+  {
+    "topic": "Central Library",
+    "slug": "central_library",
+    "category": "facility",
+    "room_codes": [],
+    "aliases": ["Library", "Reading Room", "AC Reading Room"],
+    "summary": "Located inside the Main Building; offers air-conditioned reading rooms, textbook lending, IEEE/ACM journal access, and extended hours during Midsem and Endsem exams.",
+    "url": "https://wiki.metakgp.org/w/Central_Library"
+  },
+  {
+    "topic": "B. C. Roy Technology Hospital",
+    "slug": "bc_roy_hospital",
+    "category": "facility",
+    "room_codes": [],
+    "aliases": ["BC Roy", "Hospital", "Medical", "Emergency"],
+    "summary": "24/7 campus hospital providing OPD consultations, emergency medical care, pharmacy, and ambulance services for IIT Kharagpur students and staff.",
+    "url": "https://wiki.metakgp.org/w/B._C._Roy_Technology_Hospital"
+  }
+]

@@ -9,17 +9,26 @@ from pathlib import Path
 from typing import Any, Literal
 
 from mcp.server import MCPServer
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from kgp_mcp.adapters.academic_adapter import AcademicAdapter
 from kgp_mcp.adapters.calendar_adapter import CalendarAdapter
+from kgp_mcp.adapters.chillzone_adapter import ChillZoneAdapter
 from kgp_mcp.adapters.erp_adapter import ERPAdapter
 from kgp_mcp.adapters.faculty_adapter import FacultyAdapter
+from kgp_mcp.adapters.gyfe_adapter import GYFEAdapter
 from kgp_mcp.adapters.gymkhana_adapter import GymkhanaCampusAdapter, GymkhanaHTMLAdapter
 from kgp_mcp.adapters.gymkhana_api_adapter import GymkhanaAPIAdapter
+from kgp_mcp.adapters.iqps_adapter import IQPSAdapter, normalize_exam_type
+from kgp_mcp.adapters.kronos_adapter import KronosAdapter
 from kgp_mcp.adapters.location_adapter import LocationAdapter
+from kgp_mcp.adapters.metakgp_wiki_adapter import MetaKGPWikiAdapter
+from kgp_mcp.adapters.naarad_adapter import NaaradAdapter
+from kgp_mcp.adapters.wimp_adapter import WIMPAdapter
 from kgp_mcp.config import GYMKHANA_LLM_SECTIONS
 from kgp_mcp.domain.scheduling import find_free_gaps
-from kgp_mcp.infrastructure import course_store
+from kgp_mcp.infrastructure import course_store, entity_index
 from kgp_mcp.infrastructure.cache import get_cache, set_cache
 from kgp_mcp.infrastructure.cache import init_db as init_cache_db
 from kgp_mcp.infrastructure.database import get_classes
@@ -65,12 +74,35 @@ _calendar_adapter = CalendarAdapter(url="https://www.iitkgp.ac.in/documents/ACAD
 _location_adapter = LocationAdapter(url="https://hmc.iitkgp.ac.in/web/warden/", osm_client=OSMClient())
 _faculty_adapter = FacultyAdapter()
 _gymkhana_events_api = GymkhanaAPIAdapter(is_event=True, limit=100)
+_kronos_adapter = KronosAdapter()
+_metakgp_wiki_adapter = MetaKGPWikiAdapter()
+_iqps_adapter = IQPSAdapter()
+_chillzone_adapter = ChillZoneAdapter()
+_wimp_adapter = WIMPAdapter()
+_gyfe_adapter = GYFEAdapter()
+_naarad_adapter = NaaradAdapter()
 
 _gymkhana_llm_adapters = {
     name: GymkhanaHTMLAdapter(
         url=cfg["url"], entity_type=cfg["entity_type"], schema_description=cfg["schema_description"],
         example_json=cfg["example_json"], ttl=cfg["ttl"], tag=name,
     ) for name, cfg in GYMKHANA_LLM_SECTIONS.items()
+}
+
+_ADAPTER_REGISTRY: dict[str, tuple[str, Any]] = {
+    "academic": ("academic", _academic_adapter),
+    "erp_timetable": ("erp_timetable", _erp_adapter),
+    "calendar": ("calendar", _calendar_adapter),
+    "locations": ("locations", _location_adapter),
+    "faculty": ("faculty", _faculty_adapter),
+    "gymkhana_events": ("events", _gymkhana_events_api),
+    "kronos": ("grade_distribution", _kronos_adapter),
+    "metakgp_wiki": ("wiki", _metakgp_wiki_adapter),
+    "iqps": ("pyqs", _iqps_adapter),
+    "chillzone": ("rooms", _chillzone_adapter),
+    "wimp": ("professors", _wimp_adapter),
+    "gyfe": ("electives", _gyfe_adapter),
+    "naarad": ("notices", _naarad_adapter),
 }
 
 DEPT_MAP = {
@@ -131,15 +163,35 @@ def _make_no_results_entity(tool_name: str, message: str = "The tool ran but fou
 
 async def _get_cached_entities(cache_key: str, adapter, ttl: int = 86400, source_file: str | None = None) -> list[CampusEntity]:
     """Helper to load CampusEntity list from SQLite cache (auto-invalidated if source_file is modified)."""
+    adapter_name = getattr(adapter, "__class__", type(adapter)).__name__
     try:
         cached = get_cache(cache_key, source_file=source_file)
         if cached is not None:
             try:
-                return [CampusEntity(**item) for item in cached]
+                entities = [CampusEntity(**item) for item in cached]
+                entity_index.record_adapter_health(
+                    adapter_name=cache_key,
+                    domain=cache_key,
+                    status="healthy",
+                    source_type="cache",
+                    entity_count=len(entities),
+                )
+                return entities
             except Exception as e:
                 logger.warning(f"Cached data deserialization failed for {cache_key}, refetching: {e}")
 
         entities = await adapter.get_entities()
+        source_type = getattr(adapter, "last_source_type", "live")
+        last_err = getattr(adapter, "last_error", None)
+        status = "degraded" if last_err else "healthy"
+        entity_index.record_adapter_health(
+            adapter_name=cache_key,
+            domain=cache_key,
+            status=status,
+            source_type=source_type if source_type != "uninitialized" else "live",
+            entity_count=len(entities),
+            last_error=last_err,
+        )
         if entities:
             set_cache(
                 cache_key,
@@ -149,7 +201,15 @@ async def _get_cached_entities(cache_key: str, adapter, ttl: int = 86400, source
             )
         return entities
     except Exception as e:
-        logger.error(f"_get_cached_entities failed for {cache_key}: {e}")
+        logger.error(f"_get_cached_entities failed for {cache_key} ({adapter_name}): {e}")
+        entity_index.record_adapter_health(
+            adapter_name=cache_key,
+            domain=cache_key,
+            status="error",
+            source_type="error",
+            entity_count=0,
+            last_error=str(e),
+        )
         return []
 
 
@@ -568,7 +628,7 @@ async def get_fused_daily_timeline(user_id: str, target_date: str) -> str:
 # ---------------- Unified Search ----------------
 @mcp.tool()
 async def search_all(query: str, limit: int = 20) -> dict[str, Any]:
-    """Unified cross-source search across academics, ERP timetable, events, locations, and societies."""
+    """Unified cross-source search across all enabled domains with SQLite FTS5 ranking and graceful degradation."""
     results_map: dict[str, list[dict[str, Any]]] = {}
     errors: list[dict[str, str]] = []
     try:
@@ -577,7 +637,12 @@ async def search_all(query: str, limit: int = 20) -> dict[str, Any]:
             "erp_timetable": get_erp_timetable(subject_code=query),
             "events": find_gymkhana_events(query),
             "locations": search_locations(query),
+            "hall": get_hall_info(query),
             "societies": find_societies(query=query),
+            "wiki": search_campus_wiki(query=query, limit=limit),
+            "pyqs": find_pyqs(course_code=query),
+            "professors": find_professor(name=query),
+            "notices": get_campus_notices(query=query),
         }
         gathered = await asyncio.gather(*tasks.values(), return_exceptions=True)
 
@@ -592,7 +657,8 @@ async def search_all(query: str, limit: int = 20) -> dict[str, Any]:
                 continue
 
             real_entities = [e for e in result if e.id != "err"]
-            results_map[source_name] = [e.model_dump(mode="json") for e in real_entities[:limit]]
+            ranked = entity_index.rank_entities_with_fts(query, source_name, real_entities, limit=limit)
+            results_map[source_name] = [e.model_dump(mode="json") for e in ranked[:limit]]
 
         return {
             "query": query,
@@ -746,6 +812,287 @@ async def find_free_time(
         return {"ok": False, "error": str(e)}
 
 
+# ---------------- MetaKGP "One Roof" Tools ----------------
+@mcp.tool()
+async def search_campus_wiki(query: str, limit: int = 10) -> list[CampusEntity]:
+    """Search MetaKGP Wiki campus knowledge (halls, room codes V1-V4/F116-F142, societies, canteens, facilities)."""
+    try:
+        entities = await _get_cached_entities(
+            "metakgp_wiki", _metakgp_wiki_adapter, ttl=86400, source_file=str(_metakgp_wiki_adapter.data_path)
+        )
+        q = (query or "").strip().lower()
+        max_items = max(1, min(limit, 50))
+        if not q:
+            return entities[:max_items]
+
+        entity_index.index_entities("wiki", entities, replace_domain=True)
+        fts_hits = entity_index.search_entities_fts(q, domain="wiki", limit=max_items)
+        matched_ids = {e.id for e in fts_hits}
+        substring_hits = [
+            e for e in entities
+            if e.id not in matched_ids
+            and (
+                q in (e.title or "").lower()
+                or q in (e.description or "").lower()
+                or any(q in str(a).lower() for a in e.metadata.get("aliases", []))
+                or any(q in str(r).lower() for r in e.metadata.get("room_codes", []))
+            )
+        ]
+        results = (fts_hits + substring_hits)[:max_items]
+        if not results:
+            return _make_no_results_entity("search_campus_wiki", f"No MetaKGP Wiki articles matched '{query}'.")
+        return results
+    except Exception as e:
+        return _log_and_make_error_entity("search_campus_wiki", e)
+
+
+@mcp.tool()
+async def find_pyqs(
+    course_code: str,
+    exam_type: str | None = None,
+    year: int | None = None,
+) -> list[CampusEntity]:
+    """Find MetaKGP IQPS previous-year question papers (Midsem, Endsem, Class Test) by course, exam type, and year."""
+    try:
+        entities = await _get_cached_entities(
+            "iqps_pyqs", _iqps_adapter, ttl=86400, source_file=str(_iqps_adapter.data_path)
+        )
+        q = (course_code or "").strip().lower()
+        target_exam = normalize_exam_type(exam_type)
+        results = [
+            e for e in entities
+            if (
+                not q
+                or q in str(e.metadata.get("course_code", "")).lower()
+                or q in str(e.metadata.get("course_name", "")).lower()
+                or q in (e.title or "").lower()
+            )
+            and (not target_exam or str(e.metadata.get("exam_type", "")).lower() == target_exam)
+            and (year is None or e.metadata.get("year") == year)
+        ]
+        results.sort(key=lambda e: (int(e.metadata.get("year") or 0), e.title), reverse=True)
+        if not results:
+            return _make_no_results_entity(
+                "find_pyqs",
+                f"No PYQs found for course_code='{course_code}', exam_type='{exam_type}', year='{year}'.",
+            )
+        return results
+    except Exception as e:
+        return _log_and_make_error_entity("find_pyqs", e)
+
+
+@mcp.tool()
+async def find_empty_rooms(
+    day: str | None = None,
+    time: str | None = None,
+    building: str | None = None,
+) -> list[CampusEntity]:
+    """Find empty campus classrooms (MetaKGP ChillZone) for a day, 24-hour time, and optional building/complex."""
+    try:
+        rooms = await _chillzone_adapter.find_empty_rooms(day=day, time=time, building=building)
+        entity_index.record_adapter_health(
+            adapter_name="chillzone",
+            domain="rooms",
+            status="degraded" if _chillzone_adapter.last_error else "healthy",
+            source_type=_chillzone_adapter.last_source_type,
+            entity_count=len(rooms),
+            last_error=_chillzone_adapter.last_error,
+            last_fetch=_chillzone_adapter.last_fetch,
+        )
+        if not rooms:
+            return _make_no_results_entity(
+                "find_empty_rooms",
+                f"No empty rooms available for day='{day}', time='{time}', building='{building}'.",
+            )
+        return rooms
+    except Exception as e:
+        return _log_and_make_error_entity("find_empty_rooms", e)
+
+
+@mcp.tool()
+async def find_professor(name: str, department: str | None = None) -> list[CampusEntity]:
+    """Find a professor's office/room location, department, and known class schedule slots (MetaKGP WIMP)."""
+    try:
+        entities = await _get_cached_entities(
+            "wimp_professors", _wimp_adapter, ttl=86400, source_file=str(_wimp_adapter.data_path)
+        )
+        q = (name or "").strip().lower()
+        results = entities
+        if department:
+            d = department.strip().lower()
+            target_code = DEPT_MAP.get(d, d.upper())
+            results = [
+                e for e in results
+                if target_code == str(e.metadata.get("department_code", "")).upper()
+                or d in str(e.metadata.get("department_name", "")).lower()
+            ]
+        if q:
+            results = [
+                e for e in results
+                if q in (e.title or "").lower()
+                or q in (e.description or "").lower()
+                or q in str(e.metadata.get("office", "")).lower()
+                or q in str(e.metadata.get("email", "")).lower()
+                or any(q in str(r).lower() for r in e.metadata.get("research_areas", []))
+            ]
+        if not results:
+            return _make_no_results_entity("find_professor", f"No professor matched name='{name}', dept='{department}'.")
+        return results
+    except Exception as e:
+        return _log_and_make_error_entity("find_professor", e)
+
+
+@mcp.tool()
+async def browse_electives(
+    department: str | None = None,
+    slot: str | None = None,
+    query: str | None = None,
+) -> list[CampusEntity]:
+    """Browse IIT KGP electives (MetaKGP GYFE) by department, slot, and keyword, cross-linked with grade insights."""
+    try:
+        entities = await _get_cached_entities(
+            "gyfe_electives", _gyfe_adapter, ttl=86400, source_file=str(_gyfe_adapter.data_path)
+        )
+        results = entities
+        if department:
+            d = department.strip().lower()
+            target_code = DEPT_MAP.get(d, d.upper())
+            results = [
+                e for e in results
+                if target_code == str(e.metadata.get("department", "")).upper()
+            ]
+        if slot:
+            s = slot.strip().upper()
+            results = [e for e in results if s in str(e.metadata.get("slot", "")).upper()]
+        if query:
+            q = query.strip().lower()
+            results = [
+                e for e in results
+                if q in (e.title or "").lower()
+                or q in (e.description or "").lower()
+                or q in str(e.metadata.get("elective_type", "")).lower()
+            ]
+
+        enriched: list[CampusEntity] = []
+        for e in results:
+            code = str(e.metadata.get("course_code") or "")
+            insights = await _get_course_insights(code) if code else {"ok": False}
+            meta = {
+                **e.metadata,
+                "course_insights": {
+                    "available": bool(insights.get("ok") and insights.get("pooled_stats")),
+                    "pooled_stats": insights.get("pooled_stats"),
+                    "data_source": insights.get("data_source"),
+                    "caveat": insights.get("caveat"),
+                    "resource_uri": f"kgp://courses/{code}",
+                },
+            }
+            enriched.append(e.model_copy(update={"metadata": meta}))
+
+        if not enriched:
+            return _make_no_results_entity(
+                "browse_electives",
+                f"No electives matched department='{department}', slot='{slot}', query='{query}'.",
+            )
+        return enriched
+    except Exception as e:
+        return _log_and_make_error_entity("browse_electives", e)
+
+
+@mcp.tool()
+async def get_campus_notices(query: str | None = None, category: str | None = None) -> list[CampusEntity]:
+    """Retrieve normalized IIT KGP campus notices from MetaKGP Naarad."""
+    try:
+        entities = await _get_cached_entities(
+            "naarad_notices", _naarad_adapter, ttl=1800, source_file=str(_naarad_adapter.data_path)
+        )
+        results = entities
+        if category:
+            c = category.strip().lower()
+            results = [
+                e for e in results
+                if c in str(e.metadata.get("category", "")).lower()
+                or c in str(e.metadata.get("subtype", "")).lower()
+            ]
+        if query:
+            q = query.strip().lower()
+            results = [
+                e for e in results
+                if q in (e.title or "").lower()
+                or q in (e.description or "").lower()
+                or q in str(e.metadata.get("source_channel", "")).lower()
+            ]
+        results.sort(key=lambda e: str(e.metadata.get("published_date") or ""), reverse=True)
+        if not results:
+            return _make_no_results_entity(
+                "get_campus_notices", f"No notices matched query='{query}', category='{category}'."
+            )
+        return results
+    except Exception as e:
+        return _log_and_make_error_entity("get_campus_notices", e)
+
+
+@mcp.tool()
+def get_adapter_health() -> dict[str, Any]:
+    """Report status, source type, entity count, and last fetch timestamp for all registered adapters."""
+    persisted = entity_index.get_all_adapter_health()
+    adapters_report: dict[str, dict[str, Any]] = {}
+    cache_key_map = {
+        "academic": "courses_all",
+        "erp_timetable": "erp_timetable_all",
+        "calendar": "calendar_2026-27",
+        "locations": "locations_all",
+        "faculty": "faculty_all",
+        "gymkhana_events": "gymkhana_events",
+        "metakgp_wiki": "metakgp_wiki",
+        "iqps": "iqps_pyqs",
+        "chillzone": "chillzone",
+        "wimp": "wimp_professors",
+        "gyfe": "gyfe_electives",
+        "naarad": "naarad_notices",
+    }
+
+    for name, (domain, adapter) in _ADAPTER_REGISTRY.items():
+        record = persisted.get(cache_key_map.get(name, name)) or persisted.get(name) or {}
+        live_source = getattr(adapter, "last_source_type", None)
+        live_fetch = getattr(adapter, "last_fetch", None)
+        live_err = getattr(adapter, "last_error", None)
+        source_type = (
+            live_source
+            if live_source and live_source != "uninitialized"
+            else record.get("source_type", "ready")
+        )
+        status = record.get("status") or ("degraded" if live_err else "ready")
+        adapters_report[name] = {
+            "domain": domain,
+            "adapter_class": type(adapter).__name__,
+            "status": status,
+            "source_type": source_type,
+            "last_fetch": live_fetch or record.get("last_fetch"),
+            "entity_count": record.get("entity_count", 0),
+            "last_error": live_err or record.get("last_error"),
+        }
+
+    overall = (
+        "error"
+        if any(a["status"] == "error" for a in adapters_report.values())
+        else "degraded"
+        if any(a["status"] == "degraded" for a in adapters_report.values())
+        else "healthy"
+    )
+    return {
+        "status": overall,
+        "adapter_count": len(adapters_report),
+        "adapters": adapters_report,
+    }
+
+
+@mcp.custom_route("/health/adapters", methods=["GET"])
+async def health_adapters_route(request: Request) -> JSONResponse:
+    """HTTP health endpoint reporting each adapter's status, source type, and last fetch timestamp."""
+    return JSONResponse(get_adapter_health())
+
+
 # ---------------- MCP Resources (static / read-only) ----------------
 def _entities_json(entities: list[CampusEntity]) -> str:
     return json.dumps([e.model_dump(mode="json") for e in entities if e.id != "err"], indent=2)
@@ -773,6 +1120,18 @@ async def hall_profile_resource(hall_name: str) -> str:
 async def course_resource(course_code: str) -> str:
     """ERP course details plus historical grade data (with caveat)."""
     return json.dumps(await get_course_insights(course_code), indent=2, default=str)
+
+
+@mcp.resource("kgp://wiki/summary/{topic}", mime_type="application/json")
+async def wiki_summary_resource(topic: str) -> str:
+    """MetaKGP Wiki summary for a campus topic, room code, hall, canteen, or facility."""
+    return _entities_json(await search_campus_wiki(query=topic, limit=5))
+
+
+@mcp.resource("kgp://health/adapters", mime_type="application/json")
+def adapter_health_resource() -> str:
+    """Current status, source type, and last fetch timestamp for all adapters."""
+    return json.dumps(get_adapter_health(), indent=2, default=str)
 
 
 # ---------------- MCP Prompts ----------------

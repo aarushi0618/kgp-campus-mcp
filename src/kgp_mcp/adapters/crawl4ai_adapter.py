@@ -18,6 +18,7 @@ import logging
 import os
 import re
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urljoin, urlparse
@@ -109,12 +110,19 @@ class Crawl4AIAdapter(SourceAdapter):
         self.extra_allowed_hosts = extra_allowed_hosts
 
     # ------------------------------------------------------------------ fetch
-    async def fetch(self) -> list[dict[str, Any]]:
+    async def fetch(self, query: str = "", **kwargs: Any) -> list[dict[str, Any]]:
         if not is_crawl_allowed(self.seed_url, self.extra_allowed_hosts):
             raise ValueError(f"URL not allowed for crawling (public campus pages only): {self.seed_url}")
-        if self.mode == "discovery":
-            return await self.discover()
-        return await self._fetch_pages([self.seed_url])
+        prev_query = self.query
+        if query:
+            self.query = query
+        try:
+            pages = await self.discover() if self.mode == "discovery" else await self._fetch_pages([self.seed_url])
+        finally:
+            self.query = prev_query
+        self.last_source_type = "live" if self.http_fetcher is default_http_fetcher else "fixture"
+        self.last_fetch = datetime.now(timezone.utc).isoformat()
+        return pages
 
     async def discover(self) -> list[dict[str, Any]]:
         """Find the pages most relevant to ``self.query`` starting from ``self.seed_url``."""

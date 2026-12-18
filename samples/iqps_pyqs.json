@@ -1,0 +1,74 @@
+[
+  {
+    "course_code": "CH21202",
+    "course_name": "Mass Transfer I",
+    "department": "CH",
+    "exam_type": "midsem",
+    "year": 2025,
+    "semester": "Spring",
+    "paper_url": "https://qp.metakgp.org/papers/CH21202_2025_spring_midsem.pdf"
+  },
+  {
+    "course_code": "CH21202",
+    "course_name": "Mass Transfer I",
+    "department": "CH",
+    "exam_type": "endsem",
+    "year": 2025,
+    "semester": "Spring",
+    "paper_url": "https://qp.metakgp.org/papers/CH21202_2025_spring_endsem.pdf"
+  },
+  {
+    "course_code": "CH21202",
+    "course_name": "Mass Transfer I",
+    "department": "CH",
+    "exam_type": "class_test",
+    "year": 2024,
+    "semester": "Spring",
+    "paper_url": "https://qp.metakgp.org/papers/CH21202_2024_spring_ct1.pdf"
+  },
+  {
+    "course_code": "CS21203",
+    "course_name": "Algorithms - I",
+    "department": "CS",
+    "exam_type": "midsem",
+    "year": 2025,
+    "semester": "Autumn",
+    "paper_url": "https://qp.metakgp.org/papers/CS21203_2025_autumn_midsem.pdf"
+  },
+  {
+    "course_code": "CS21203",
+    "course_name": "Algorithms - I",
+    "department": "CS",
+    "exam_type": "endsem",
+    "year": 2024,
+    "semester": "Autumn",
+    "paper_url": "https://qp.metakgp.org/papers/CS21203_2024_autumn_endsem.pdf"
+  },
+  {
+    "course_code": "CS21003",
+    "course_name": "Formal Languages and Automata Theory",
+    "department": "CS",
+    "exam_type": "endsem",
+    "year": 2024,
+    "semester": "Autumn",
+    "paper_url": "https://qp.metakgp.org/papers/CS21003_2024_autumn_endsem.pdf"
+  },
+  {
+    "course_code": "MA20205",
+    "course_name": "Probability and Statistics",
+    "department": "MA",
+    "exam_type": "midsem",
+    "year": 2025,
+    "semester": "Autumn",
+    "paper_url": "https://qp.metakgp.org/papers/MA20205_2025_autumn_midsem.pdf"
+  },
+  {
+    "course_code": "MA20205",
+    "course_name": "Probability and Statistics",
+    "department": "MA",
+    "exam_type": "endsem",
+    "year": 2025,
+    "semester": "Autumn",
+    "paper_url": "https://qp.metakgp.org/papers/MA20205_2025_autumn_endsem.pdf"
+  }
+]

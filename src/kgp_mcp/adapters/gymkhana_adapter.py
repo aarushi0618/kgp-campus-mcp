@@ -4,8 +4,9 @@ import logging
 import re
 import uuid
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import httpx
 from bs4 import BeautifulSoup
@@ -15,7 +16,7 @@ from kgp_mcp.adapters.base import SourceAdapter
 from kgp_mcp.adapters.crawl4ai_adapter import Crawl4AIAdapter
 from kgp_mcp.adapters.event_utils import classify_event_subtype
 from kgp_mcp.infrastructure.llm_extractor import LLMExtractor
-from kgp_mcp.models.campus_entity import CampusEntity
+from kgp_mcp.models.campus_entity import CampusEntity, EntityType
 from kgp_mcp.models.extraction import EventEntity, NoticeEntity
 
 logger = logging.getLogger(__name__)
@@ -27,7 +28,7 @@ class GymkhanaHTMLAdapter(SourceAdapter):
     def __init__(
         self,
         url: str,
-        entity_type: Literal["course", "event", "location", "hall", "notice", "calendar_entry", "faculty"],
+        entity_type: EntityType,
         schema_description: str,
         example_json: str,
         ttl: int,
@@ -46,7 +47,13 @@ class GymkhanaHTMLAdapter(SourceAdapter):
         wait=wait_exponential(multiplier=1, min=2, max=10),
         reraise=True,
     )
-    async def fetch(self) -> str:
+    async def fetch(self, query: str = "", **kwargs: Any) -> str:
+        if self.tag == "societies":
+            fallback_path = Path(__file__).resolve().parent.parent.parent.parent / "data" / "societies_dump.json"
+            if fallback_path.exists():
+                self.last_source_type = "fixture"
+                self.last_fetch = datetime.now(timezone.utc).isoformat()
+                return ""
         logger.info(f"[{self.tag}] Fetching {self.url}")
         async with httpx.AsyncClient() as client:
             r = await client.get(
@@ -56,6 +63,8 @@ class GymkhanaHTMLAdapter(SourceAdapter):
                 headers={"User-Agent": "KGP-Campus-MCP/0.1 (educational)"},
             )
             r.raise_for_status()
+            self.last_source_type = "live"
+            self.last_fetch = datetime.now(timezone.utc).isoformat()
             return r.text
 
     async def parse(self, raw: str) -> list[CampusEntity]:
@@ -159,12 +168,15 @@ class GymkhanaCampusAdapter(SourceAdapter):
                 delay_seconds=delay_seconds,
             )
 
-    async def fetch(self) -> dict[str, list[dict[str, Any]]]:
+    async def fetch(self, query: str = "", **kwargs: Any) -> dict[str, list[dict[str, Any]]]:
         raw: dict[str, list[dict[str, Any]]] = {}
         for name, crawler in self.crawlers.items():
             try:
-                raw[name] = await crawler.fetch()
+                raw[name] = await crawler.fetch(query=query)
+                self.last_source_type = crawler.last_source_type
+                self.last_fetch = crawler.last_fetch
             except Exception as exc:
+                self.last_error = str(exc)
                 logger.warning(f"[gymkhana-crawl:{name}] fetch failed: {exc}")
         if not raw:
             raise RuntimeError("All Gymkhana sections failed to fetch.")

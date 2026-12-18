@@ -13,6 +13,8 @@ EntityType = Literal[
     "calendar_entry",
     "faculty",
     "grade_distribution",
+    "wiki",
+    "pyq",
 ]
 
 

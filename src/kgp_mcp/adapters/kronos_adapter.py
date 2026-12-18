@@ -7,6 +7,7 @@ local files, so it works fully offline and is easy to test with fixtures in ``sa
 import csv
 import json
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -69,8 +70,20 @@ class KronosAdapter(SourceAdapter):
         else:
             self.data_path = DEFAULT_DATA_PATH if DEFAULT_DATA_PATH.exists() else SAMPLE_DATA_PATH
 
-    async def fetch(self) -> list[dict[str, Any]]:
-        return load_records(self.data_path)
+    async def fetch(self, query: str = "", **kwargs: Any) -> list[dict[str, Any]]:
+        records = load_records(self.data_path)
+        self.last_source_type = "fixture"
+        self.last_fetch = datetime.now(timezone.utc).isoformat()
+        self.last_error = None
+        q = (query or "").strip().lower()
+        if q:
+            records = [
+                r for r in records
+                if q in str(r.get("course_code") or r.get("code") or "").lower()
+                or q in str(r.get("title") or r.get("course_name") or "").lower()
+                or q in str(r.get("professor") or r.get("instructor") or "").lower()
+            ]
+        return records
 
     async def parse(self, raw: list[dict[str, Any]]) -> list[CampusEntity]:
         entities = []

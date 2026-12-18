@@ -1,6 +1,8 @@
 """Location Adapter: Scrapes HMC warden page + enriches with OSM coordinates."""
 import logging
 import re
+from datetime import datetime, timezone
+from typing import Any
 
 import httpx
 from bs4 import BeautifulSoup
@@ -48,20 +50,26 @@ class LocationAdapter(SourceAdapter):
         self.url = url
         self.osm_client = osm_client
 
-    async def get_entities(self) -> list[CampusEntity]:
+    async def get_entities(self, query: str = "", **kwargs: Any) -> list[CampusEntity]:
         """Fetch live HMC page and parse; fall back to local hall_coordinates.json when offline."""
         try:
-            raw = await self.fetch()
+            raw = await self.fetch(query=query, **kwargs)
             entities = await self.parse(raw)
             if entities:
+                self.last_source_type = "live"
+                self.last_fetch = datetime.now(timezone.utc).isoformat()
+                self.last_error = None
                 return entities
         except Exception as e:
+            self.last_error = str(e)
             logger.warning(f"Live HMC fetch failed ({e}); checking local coordinates fallback.")
 
         if self.osm_client is not None:
             halls = self.osm_client.get_halls_list()
             if halls:
                 logger.info(f"Using offline fallback with {len(halls)} halls from hall_coordinates.json.")
+                self.last_source_type = "fixture"
+                self.last_fetch = datetime.now(timezone.utc).isoformat()
                 fallback_entities: list[CampusEntity] = []
                 for entry in halls:
                     entity = self.to_campus_entity({
@@ -81,7 +89,7 @@ class LocationAdapter(SourceAdapter):
         wait=wait_exponential(multiplier=1, min=2, max=10),
         reraise=True,
     )
-    async def fetch(self) -> str:
+    async def fetch(self, query: str = "", **kwargs: Any) -> str:
         logger.info(f"Fetching HMC page from {self.url}")
         async with httpx.AsyncClient() as client:
             response = await client.get(self.url, timeout=20.0, follow_redirects=True)

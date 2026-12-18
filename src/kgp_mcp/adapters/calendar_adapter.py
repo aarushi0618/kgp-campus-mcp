@@ -2,7 +2,9 @@
 import io
 import logging
 import re
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pdfplumber
@@ -28,14 +30,20 @@ class CalendarAdapter(SourceAdapter):
             r"(?P<date>\d{2}\.\d{2}\.\d{4}(?:\s*to\s*\d{2}\.\d{2}\.\d{4})?)"
         )
 
-    async def get_entities(self) -> list[CampusEntity]:
+    async def get_entities(self, query: str = "", **kwargs: Any) -> list[CampusEntity]:
         """Fetch and parse calendar PDF, falling back to local PDF if HTTP fetch fails."""
         try:
-            raw = await self.fetch()
+            raw = await self.fetch(query=query, **kwargs)
+            self.last_source_type = "live"
+            self.last_fetch = datetime.now(timezone.utc).isoformat()
+            self.last_error = None
             return await self.parse(raw)
         except Exception as e:
+            self.last_error = str(e)
             logger.warning(f"Remote calendar fetch failed ({e}); checking local PDF fallback.")
             if self.local_pdf_path and self.local_pdf_path.exists():
+                self.last_source_type = "fixture"
+                self.last_fetch = datetime.now(timezone.utc).isoformat()
                 entities = await self.parse(self.local_pdf_path.read_bytes())
                 if not entities:
                     logger.warning(
@@ -49,7 +57,7 @@ class CalendarAdapter(SourceAdapter):
         wait=wait_exponential(multiplier=1, min=2, max=10),
         reraise=True,
     )
-    async def fetch(self) -> bytes:
+    async def fetch(self, query: str = "", **kwargs: Any) -> bytes:
         """Download the PDF asynchronously with retries."""
         if not self.url:
             raise ValueError("No URL provided for CalendarAdapter")
