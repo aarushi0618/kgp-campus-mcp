@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "kgp-campus-mcp": {
+      "command": "uv",
+      "args": ["run", "--directory", ".", "python", "src/kgp_mcp/server.py"]
+    },
+    "kgp-campus-mcp-http": {
+      "type": "http",
+      "url": "http://127.0.0.1:8000/mcp"
+    }
+  },
+  "_comment": "The 'kgp-campus-mcp-http' entry needs the server running first: uv run python src/kgp_mcp/server.py --transport streamable-http --port 8000"
+}

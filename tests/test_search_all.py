@@ -1,6 +1,7 @@
 """Tests for the unified search_all tool."""
-import pytest
 from unittest.mock import patch
+
+import pytest
 
 from kgp_mcp.models.campus_entity import CampusEntity
 from kgp_mcp.server import search_all
@@ -35,7 +36,7 @@ async def test_search_all_graceful_degradation():
     with patch("kgp_mcp.server.search_courses", side_effect=mock_courses), \
          patch("kgp_mcp.server.find_gymkhana_events", side_effect=mock_events), \
          patch("kgp_mcp.server.search_locations", side_effect=mock_locs):
-        
+
         result = await search_all("test")
 
         # Assertions for successes
@@ -44,7 +45,7 @@ async def test_search_all_graceful_degradation():
         assert "locations" in result["results"]
         assert len(result["results"]["academic"]) == 1
         assert result["results"]["academic"][0]["title"] == "Mock Course"
-        
+
         # Assertions for graceful degradation
         assert "events" not in result["results"]
         assert len(result["errors"]) == 1

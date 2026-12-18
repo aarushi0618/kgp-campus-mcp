@@ -4,12 +4,13 @@ No LLM. Fast, free, structured.
 """
 import logging
 import uuid
-from typing import List, Optional
+from typing import Literal
 
 import httpx
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from kgp_mcp.adapters.base import SourceAdapter
+from kgp_mcp.adapters.event_utils import classify_event_subtype
 from kgp_mcp.models.campus_entity import CampusEntity
 
 logger = logging.getLogger(__name__)
@@ -24,8 +25,8 @@ class GymkhanaAPIAdapter(SourceAdapter):
 
     def __init__(
         self,
-        is_event: Optional[bool] = None,
-        category: Optional[str] = None,
+        is_event: bool | None = None,
+        category: str | None = None,
         limit: int = 50,
     ):
         self.is_event = is_event
@@ -41,7 +42,7 @@ class GymkhanaAPIAdapter(SourceAdapter):
 
         async with httpx.AsyncClient() as client:
             while page <= total_pages:
-                params = {"page": page, "limit": 100}
+                params: dict[str, str | int] = {"page": page, "limit": 100}
                 if self.is_event is not None:
                     params["is_event"] = str(self.is_event).lower()
                 if self.category:
@@ -61,7 +62,7 @@ class GymkhanaAPIAdapter(SourceAdapter):
 
         return {"posts": all_posts}
 
-    async def parse(self, raw: dict) -> List[CampusEntity]:
+    async def parse(self, raw: dict) -> list[CampusEntity]:
         posts = raw.get("posts", [])
         entities = []
         for post in posts:
@@ -74,7 +75,7 @@ class GymkhanaAPIAdapter(SourceAdapter):
         logger.info(f"[GymkhanaAPI] Parsed {len(entities)} items.")
         return entities
 
-    def to_campus_entity(self, post: dict) -> Optional[CampusEntity]:
+    def to_campus_entity(self, post: dict) -> CampusEntity | None:
         """ABC-compliant: convert one post dict into a CampusEntity without strict datetime parsing."""
         if not isinstance(post, dict):
             return None
@@ -87,7 +88,7 @@ class GymkhanaAPIAdapter(SourceAdapter):
         if self.is_event is not None and is_event != self.is_event:
             return None
 
-        entity_type = "event" if is_event else "notice"
+        entity_type: Literal["event", "notice"] = "event" if is_event else "notice"
 
         # Safe string fallback for dates (never calls datetime.fromisoformat)
         raw_event_date = post.get("event_date")
@@ -110,6 +111,13 @@ class GymkhanaAPIAdapter(SourceAdapter):
             "image_url": post.get("image_url"),
         }
         meta = {k: v for k, v in meta.items() if v is not None}
+        meta["subtype"] = classify_event_subtype(
+            title, post.get("description"), post.get("category_name"), post.get("event_category")
+        )
+        # Time is confirmed only when a real event_date with a non-midnight time component is present
+        time_confirmed = bool(
+            raw_event_date and "T" in str(raw_event_date) and "T00:00:00" not in str(raw_event_date)
+        )
 
         description = str(post.get("description") or "")
         description = " ".join(description.split())[:2000]
@@ -123,4 +131,6 @@ class GymkhanaAPIAdapter(SourceAdapter):
             description=description,
             source_url="https://gymkhana.iitkgp.ac.in/events",
             metadata=meta,
+            source_priority=80,
+            timing_confirmed=time_confirmed if is_event else True,
         )

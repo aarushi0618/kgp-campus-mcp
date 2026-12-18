@@ -1,8 +1,8 @@
 """Test suite for the Shadow Sync Architecture and Personalized Class Schedule Pipeline."""
 import asyncio
-from datetime import datetime, timedelta
 import os
 import sys
+from datetime import datetime, timedelta
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -11,7 +11,7 @@ if hasattr(sys.stdout, "reconfigure"):
 os.chdir("C:\\")
 print(f"Current Working Directory: {os.getcwd()}")
 
-from database import init_db, insert_classes, get_classes, DB_PATH  # noqa: E402
+from database import DB_PATH, get_classes, init_db, insert_classes  # noqa: E402
 from kgp_mcp.server import get_user_schedule, smart_activity_planner  # noqa: E402
 
 

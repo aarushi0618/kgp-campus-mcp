@@ -1,8 +1,8 @@
 import asyncio
 import json
-import os
-from pathlib import Path
 import sys
+from pathlib import Path
+
 from bs4 import BeautifulSoup
 from playwright.async_api import async_playwright
 

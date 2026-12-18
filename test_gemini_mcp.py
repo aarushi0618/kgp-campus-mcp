@@ -1,8 +1,10 @@
 import asyncio
 import os
+
+from google import genai
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-from google import genai
+
 
 async def main():
     # Check if the API key is available in the environment
@@ -23,7 +25,7 @@ async def main():
     async with stdio_client(server_params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            
+
             # Initialize the Gemini client
             client = genai.Client()
 
@@ -33,7 +35,7 @@ async def main():
             print(f"\n📤 Sending prompt to Gemini: '{prompt}'")
 
             response = await client.aio.models.generate_content(
-                model="gemini-3.8-flash", 
+                model="gemini-3.8-flash",
                 contents=prompt,
                 # Use a plain dict for the config instead of GenerateContentConfig
                 config={

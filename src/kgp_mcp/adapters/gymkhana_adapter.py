@@ -1,19 +1,22 @@
 """Gymkhana HTML Adapter: LLM-based extraction for JS-rendered pages."""
+import json
 import logging
 import re
 import uuid
-import json
-import os
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Dict, List
+from typing import Any, Literal
 
 import httpx
 from bs4 import BeautifulSoup
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from kgp_mcp.adapters.base import SourceAdapter
+from kgp_mcp.adapters.crawl4ai_adapter import Crawl4AIAdapter
+from kgp_mcp.adapters.event_utils import classify_event_subtype
 from kgp_mcp.infrastructure.llm_extractor import LLMExtractor
 from kgp_mcp.models.campus_entity import CampusEntity
+from kgp_mcp.models.extraction import EventEntity, NoticeEntity
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +27,7 @@ class GymkhanaHTMLAdapter(SourceAdapter):
     def __init__(
         self,
         url: str,
-        entity_type: str,
+        entity_type: Literal["course", "event", "location", "hall", "notice", "calendar_entry", "faculty"],
         schema_description: str,
         example_json: str,
         ttl: int,
@@ -55,13 +58,13 @@ class GymkhanaHTMLAdapter(SourceAdapter):
             r.raise_for_status()
             return r.text
 
-    async def parse(self, raw: str) -> List[CampusEntity]:
+    async def parse(self, raw: str) -> list[CampusEntity]:
         # 1. FAST PATH: If tag is societies, load from JSON dump (No LLM needed)
         if self.tag == "societies":
             fallback_path = Path(__file__).resolve().parent.parent.parent.parent / "data" / "societies_dump.json"
             if fallback_path.exists():
                 logger.info(f"[{self.tag}] Loading societies from JSON dump.")
-                with open(fallback_path, "r", encoding="utf-8") as f:
+                with open(fallback_path, encoding="utf-8") as f:
                     items = json.load(f)
                     return [e for e in (self.to_campus_entity(item) for item in items) if e]
             else:
@@ -79,7 +82,7 @@ class GymkhanaHTMLAdapter(SourceAdapter):
             schema_description=self.schema_description,
             example_json=self.example_json,
         )
-        
+
         entities = []
         for item in items:
             e = self.to_campus_entity(item)
@@ -87,7 +90,7 @@ class GymkhanaHTMLAdapter(SourceAdapter):
                 entities.append(e)
         return entities
 
-    def to_campus_entity(self, item: Dict) -> CampusEntity | None:
+    def to_campus_entity(self, item: dict) -> CampusEntity | None:
         title = (
             item.get("name") or item.get("title")
             or item.get("event") or item.get("society") or ""
@@ -114,3 +117,77 @@ class GymkhanaHTMLAdapter(SourceAdapter):
             source_url=self.url,
             metadata={"source_tag": self.tag, **item},
         )
+
+
+# --------------------------------------------------------------------------
+# Section-aware public-page crawler (elections, events, notices, results)
+# --------------------------------------------------------------------------
+GYMKHANA_CRAWL_SECTIONS: dict[str, dict[str, str | None]] = {
+    "events": {"path": "/events", "model": "event", "subtype": None},
+    "elections": {"path": "/elections", "model": "event", "subtype": "election"},
+    "notices": {"path": "/notices", "model": "notice", "subtype": None},
+    "results": {"path": "/results", "model": "notice", "subtype": None},
+}
+
+
+class GymkhanaCampusAdapter(SourceAdapter):
+    """Crawls public Gymkhana pages via Crawl4AIAdapter and tags subtypes / timing confirmation."""
+
+    DEFAULT_TTL = 3600
+
+    def __init__(
+        self,
+        base_url: str = "https://gymkhana.iitkgp.ac.in",
+        sections: list[str] | None = None,
+        http_fetcher: Callable[[str], Awaitable[str]] | None = None,
+        use_crawl4ai: bool | None = None,
+        max_pages: int = 3,
+        delay_seconds: float = 0.5,
+    ):
+        self.base_url = base_url.rstrip("/")
+        self.crawlers: dict[str, Crawl4AIAdapter] = {}
+        for name in sections or list(GYMKHANA_CRAWL_SECTIONS):
+            cfg = GYMKHANA_CRAWL_SECTIONS[name]
+            self.crawlers[name] = Crawl4AIAdapter(
+                seed_url=f"{self.base_url}{cfg['path']}",
+                query=f"{name}, upcoming events, society notices, results, elections",
+                model=EventEntity if cfg["model"] == "event" else NoticeEntity,
+                mode="discovery",
+                max_pages=max_pages,
+                http_fetcher=http_fetcher,
+                use_crawl4ai=use_crawl4ai,
+                delay_seconds=delay_seconds,
+            )
+
+    async def fetch(self) -> dict[str, list[dict[str, Any]]]:
+        raw: dict[str, list[dict[str, Any]]] = {}
+        for name, crawler in self.crawlers.items():
+            try:
+                raw[name] = await crawler.fetch()
+            except Exception as exc:
+                logger.warning(f"[gymkhana-crawl:{name}] fetch failed: {exc}")
+        if not raw:
+            raise RuntimeError("All Gymkhana sections failed to fetch.")
+        return raw
+
+    async def parse(self, raw: dict[str, list[dict[str, Any]]]) -> list[CampusEntity]:
+        entities: dict[str, CampusEntity] = {}
+        for name, pages in raw.items():
+            forced = GYMKHANA_CRAWL_SECTIONS[name]["subtype"]
+            for entity in await self.crawlers[name].parse(pages):
+                tagged = self.to_campus_entity(entity)
+                if tagged is None:
+                    continue
+                tagged.metadata["section"] = name
+                if forced:
+                    tagged.metadata["subtype"] = forced
+                entities[tagged.id] = tagged
+        return list(entities.values())
+
+    def to_campus_entity(self, parsed: CampusEntity) -> CampusEntity | None:
+        """Ensure subtype tagging and flag events lacking a confirmed date AND time."""
+        if parsed.entity_type == "event":
+            meta = parsed.metadata
+            meta.setdefault("subtype", classify_event_subtype(parsed.title, parsed.description))
+            parsed.timing_confirmed = bool(meta.get("event_date") and meta.get("event_time"))
+        return parsed

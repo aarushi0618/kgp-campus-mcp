@@ -2,7 +2,7 @@
 import io
 import logging
 import re
-from typing import List
+from pathlib import Path
 
 import httpx
 import pdfplumber
@@ -12,18 +12,37 @@ from kgp_mcp.adapters.base import SourceAdapter
 from kgp_mcp.models.campus_entity import CampusEntity
 
 logger = logging.getLogger(__name__)
+DEFAULT_LOCAL_PDF = Path(__file__).resolve().parent.parent.parent.parent / "ACADEMIC_CALENDAR_2026_27.pdf"
+
 
 class CalendarAdapter(SourceAdapter):
     """Adapter for IIT KGP Academic Calendar (PDF based)."""
-    
+
     DEFAULT_TTL = 86400  # 24 hours — semi-static
 
-    def __init__(self, url: str = ""):
+    def __init__(self, url: str = "", local_pdf_path: Path | None = None):
         self.url = url
+        self.local_pdf_path = local_pdf_path if local_pdf_path is not None else DEFAULT_LOCAL_PDF
         # Regex to find the date pattern (dd.mm.yyyy or dd.mm.yyyy to dd.mm.yyyy)
         self.date_pattern = re.compile(
             r"(?P<date>\d{2}\.\d{2}\.\d{4}(?:\s*to\s*\d{2}\.\d{2}\.\d{4})?)"
         )
+
+    async def get_entities(self) -> list[CampusEntity]:
+        """Fetch and parse calendar PDF, falling back to local PDF if HTTP fetch fails."""
+        try:
+            raw = await self.fetch()
+            return await self.parse(raw)
+        except Exception as e:
+            logger.warning(f"Remote calendar fetch failed ({e}); checking local PDF fallback.")
+            if self.local_pdf_path and self.local_pdf_path.exists():
+                entities = await self.parse(self.local_pdf_path.read_bytes())
+                if not entities:
+                    logger.warning(
+                        f"Local PDF {self.local_pdf_path} yielded 0 text entries (may be scanned/image-based)."
+                    )
+                return entities
+            raise
 
     @retry(
         stop=stop_after_attempt(3),
@@ -34,17 +53,17 @@ class CalendarAdapter(SourceAdapter):
         """Download the PDF asynchronously with retries."""
         if not self.url:
             raise ValueError("No URL provided for CalendarAdapter")
-            
+
         logger.info(f"Fetching calendar PDF from {self.url}")
         async with httpx.AsyncClient() as client:
             response = await client.get(self.url, timeout=30.0)
             response.raise_for_status()
             return response.content
 
-    async def parse(self, raw: bytes) -> List[CampusEntity]:
+    async def parse(self, raw: bytes) -> list[CampusEntity]:
         """Parse PDF bytes into CampusEntity objects."""
         entities = []
-        
+
         with pdfplumber.open(io.BytesIO(raw)) as pdf:
             for page in pdf.pages:
                 # Strategy 1: Extract tables
@@ -66,7 +85,7 @@ class CalendarAdapter(SourceAdapter):
                             entity = self._parse_line(line)
                             if entity:
                                 entities.append(entity)
-                        
+
         logger.info(f"Parsed {len(entities)} calendar entries.")
         return entities
 
@@ -89,7 +108,7 @@ class CalendarAdapter(SourceAdapter):
         event = re.sub(r'^[\d\(\)a-z\.]+\s*', '', event_part)
         # Clean up day (remove trailing punctuation or non-day words if any)
         day = day_part.strip(" ()-")
-        
+
         # Basic sanity check
         if not event or not day:
             return None
@@ -103,7 +122,7 @@ class CalendarAdapter(SourceAdapter):
     def to_campus_entity(self, parsed: dict) -> CampusEntity:
         """Map parsed data to the standard CampusEntity schema."""
         safe_date = re.sub(r'[^a-zA-Z0-9]', '_', parsed['date'])
-        
+
         return CampusEntity(
             id=f"calendar:{safe_date}",
             entity_type="calendar_entry",

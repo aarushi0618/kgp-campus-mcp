@@ -5,7 +5,7 @@ Run: uv run python verify_day1.py
 This tests EVERYTHING built today: cache, regex parser, and adapter integration.
 """
 import asyncio
-import sys
+
 
 def check(name: str, condition: bool, detail: str = ""):
     """Pretty-print a check result."""
@@ -24,7 +24,7 @@ async def main():
     # ------------------------------------------------------------------
     print("\n[LAYER 1] SQLite Cache")
     try:
-        from kgp_mcp.infrastructure.cache import init_db, get_cache, set_cache
+        from kgp_mcp.infrastructure.cache import get_cache, init_db, set_cache
         init_db()
         check("cache.py imports", True)
 

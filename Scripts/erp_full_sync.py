@@ -2,9 +2,10 @@ import json
 import os
 import re
 import sys
-from bs4 import BeautifulSoup
+
 import iitkgp_erp_login.erp as erp
 import requests
+from bs4 import BeautifulSoup
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

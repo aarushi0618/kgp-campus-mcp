@@ -6,23 +6,21 @@ respecting the Odd/Even roll number parity split, stores the student
 schedule in campus_cache.db (user_classes table), and dumps
 data/debug_student_timetable.html for inspection.
 """
-import asyncio
 import json
 import os
-from pathlib import Path
 import re
 import sys
-from bs4 import BeautifulSoup
+
 import iitkgp_erp_login.erp as erp
 import requests
+from bs4 import BeautifulSoup
 
 from kgp_mcp.infrastructure.database import (
-    insert_classes,
-    get_classes,
-    insert_classes_sync,
-    get_classes_sync,
     DB_PATH,
     ROOT_DIR,
+    get_classes_sync,
+    insert_classes_sync,
+    parse_time_to_minutes,
 )
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -85,7 +83,7 @@ def _load_course_names_lookup() -> dict[str, str]:
     lookup: dict[str, str] = {}
     if TIMETABLE_JSON_PATH.exists():
         try:
-            with open(TIMETABLE_JSON_PATH, "r", encoding="utf-8") as f:
+            with open(TIMETABLE_JSON_PATH, encoding="utf-8") as f:
                 data = json.load(f)
             for item in data.get("department_timetables", []):
                 code = str(item.get("subject_code") or "").strip().upper()
@@ -366,7 +364,11 @@ def parse_visual_grid(html: str, user_id: str = "25CH10025") -> list[dict]:
         "Sunday": 7,
     }
     classes.sort(
-        key=lambda x: (day_order.get(x["day_of_week"], 8), x["start_time"], x["course_code"])
+        key=lambda x: (
+            day_order.get(x["day_of_week"], 8),
+            parse_time_to_minutes(x["start_time"]) if parse_time_to_minutes(x["start_time"]) is not None else 9999,
+            x["course_code"],
+        )
     )
     return classes
 

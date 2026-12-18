@@ -11,10 +11,10 @@ os.chdir("C:\\")
 print(f"Current Working Directory: {os.getcwd()}")
 
 from kgp_mcp.server import (  # noqa: E402
-    mcp,
-    find_societies,
     find_gymkhana_events,
+    find_societies,
     get_erp_timetable,
+    mcp,
 )
 
 

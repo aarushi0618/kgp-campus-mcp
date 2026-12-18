@@ -12,11 +12,11 @@ print(f"Current Working Directory: {os.getcwd()}")
 
 # Import server after changing working directory
 from kgp_mcp.server import (  # noqa: E402
-    search_all,
-    find_societies,
-    search_courses,
-    get_erp_timetable,
     find_gymkhana_events,
+    find_societies,
+    get_erp_timetable,
+    search_all,
+    search_courses,
 )
 
 

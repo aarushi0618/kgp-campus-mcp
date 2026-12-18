@@ -1,7 +1,6 @@
 """Location Adapter: Scrapes HMC warden page + enriches with OSM coordinates."""
 import logging
 import re
-from typing import Dict, List, Optional
 
 import httpx
 from bs4 import BeautifulSoup
@@ -45,9 +44,37 @@ class LocationAdapter(SourceAdapter):
 
     DEFAULT_TTL = 604800  # 7 days — static data
 
-    def __init__(self, url: str, osm_client: Optional[OSMClient] = None):
+    def __init__(self, url: str, osm_client: OSMClient | None = None):
         self.url = url
         self.osm_client = osm_client
+
+    async def get_entities(self) -> list[CampusEntity]:
+        """Fetch live HMC page and parse; fall back to local hall_coordinates.json when offline."""
+        try:
+            raw = await self.fetch()
+            entities = await self.parse(raw)
+            if entities:
+                return entities
+        except Exception as e:
+            logger.warning(f"Live HMC fetch failed ({e}); checking local coordinates fallback.")
+
+        if self.osm_client is not None:
+            halls = self.osm_client.get_halls_list()
+            if halls:
+                logger.info(f"Using offline fallback with {len(halls)} halls from hall_coordinates.json.")
+                fallback_entities: list[CampusEntity] = []
+                for entry in halls:
+                    entity = self.to_campus_entity({
+                        "name": entry["name"],
+                        "facility_type": "hostel",
+                        "latitude": entry.get("latitude"),
+                        "longitude": entry.get("longitude"),
+                    })
+                    entity.source_url = "local:hall_coordinates.json"
+                    fallback_entities.append(entity)
+                return fallback_entities
+
+        raise RuntimeError(f"Failed to fetch locations from {self.url} and no local fallback available.")
 
     @retry(
         stop=stop_after_attempt(3),
@@ -61,12 +88,12 @@ class LocationAdapter(SourceAdapter):
             response.raise_for_status()
             return response.text
 
-    async def parse(self, raw: str) -> List[CampusEntity]:
+    async def parse(self, raw: str) -> list[CampusEntity]:
         soup = BeautifulSoup(raw, "html.parser")
         halls_data = self._extract_halls_from_soup(soup)
         logger.info(f"Extracted {len(halls_data)} halls from HMC page.")
 
-        coords_map: Dict[str, Dict] = {}
+        coords_map: dict[str, dict] = {}
         if self.osm_client is not None:
             try:
                 coords_map = await self.osm_client.get_coordinates_map()
@@ -82,7 +109,7 @@ class LocationAdapter(SourceAdapter):
             entities.append(self.to_campus_entity(hall))
         return entities
 
-    def _extract_halls_from_soup(self, soup: BeautifulSoup) -> List[Dict]:
+    def _extract_halls_from_soup(self, soup: BeautifulSoup) -> list[dict]:
         main = soup.find("main") or soup.find("article") or soup.body
         if main is None:
             logger.warning("Could not find main content in HMC page.")
@@ -146,7 +173,7 @@ class LocationAdapter(SourceAdapter):
                 name = name[len(prefix):].strip()
         return name
 
-    def _extract_wardens_from_text(self, text: str) -> List[Dict[str, str]]:
+    def _extract_wardens_from_text(self, text: str) -> list[dict[str, str]]:
         """Extract warden entries. Trims trailing department words that sneak into prof names."""
         results = []
         prof_matches = list(PROF_PATTERN.finditer(text))
@@ -167,7 +194,7 @@ class LocationAdapter(SourceAdapter):
 
             # Trim trailing department keywords from the prof name
             name_words = raw_name.split()
-            trimmed: List[str] = []
+            trimmed: list[str] = []
             while len(name_words) > 3 and name_words[-1] in DEPT_KEYWORDS:
                 trimmed.insert(0, name_words.pop())
             clean_name = " ".join(name_words)

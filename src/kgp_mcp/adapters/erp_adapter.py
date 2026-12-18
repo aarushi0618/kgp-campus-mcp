@@ -2,7 +2,6 @@
 import json
 import logging
 from pathlib import Path
-from typing import List
 
 from kgp_mcp.adapters.base import SourceAdapter
 from kgp_mcp.models.campus_entity import CampusEntity
@@ -24,13 +23,13 @@ class ERPAdapter(SourceAdapter):
             return {"department_timetables": []}
 
         try:
-            with open(data_path, "r", encoding="utf-8") as f:
+            with open(data_path, encoding="utf-8") as f:
                 return json.load(f)
         except Exception as e:
             logger.error(f"Failed to read ERP data file {DATA_FILE}: {e}")
             return {"department_timetables": []}
 
-    async def parse(self, raw: dict) -> List[CampusEntity]:
+    async def parse(self, raw: dict) -> list[CampusEntity]:
         entities = []
         for item in raw.get("department_timetables", []):
             try:

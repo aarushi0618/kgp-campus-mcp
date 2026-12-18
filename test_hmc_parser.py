@@ -1,5 +1,6 @@
 """Quick test for the HMC parser (Day 2)."""
 import asyncio
+
 from bs4 import BeautifulSoup
 
 from kgp_mcp.adapters.location_adapter import LocationAdapter

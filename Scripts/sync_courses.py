@@ -2,6 +2,7 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+
 from kgp_mcp.adapters.academic_adapter import AcademicAdapter
 
 if hasattr(sys.stdout, "reconfigure"):

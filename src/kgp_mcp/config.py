@@ -1,9 +1,23 @@
 """Configuration for all Gymkhana data sources."""
+from typing import Literal, TypedDict
+
+EntityType = Literal[
+    "course", "event", "location", "hall", "notice", "calendar_entry", "faculty"
+]
+
+
+class GymkhanaSectionConfig(TypedDict):
+    url: str
+    entity_type: EntityType
+    schema_description: str
+    example_json: str
+    ttl: int
+
 
 GYMKHANA_BASE = "https://gymkhana.iitkgp.ac.in"
 
 # ---- LLM-based sources (HTML pages needing Gemini) ----
-GYMKHANA_LLM_SECTIONS = {
+GYMKHANA_LLM_SECTIONS: dict[str, GymkhanaSectionConfig] = {
     "awards": {
         "url": f"{GYMKHANA_BASE}/awards",
         "entity_type": "notice",

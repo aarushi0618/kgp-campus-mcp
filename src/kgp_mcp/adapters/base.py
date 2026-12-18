@@ -37,14 +37,14 @@ class SourceAdapter(ABC):
         ...
 
     @abstractmethod
-    def to_campus_entity(self, parsed: Any) -> CampusEntity:
+    def to_campus_entity(self, parsed: Any) -> CampusEntity | None:
         """Convert a single parsed item into a CampusEntity.
 
         Args:
             parsed: A single item from the parse() output.
 
         Returns:
-            A normalized CampusEntity.
+            A normalized CampusEntity, or None if the item should be skipped.
         """
         ...
 

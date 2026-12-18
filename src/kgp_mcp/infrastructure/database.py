@@ -1,12 +1,65 @@
 """SQLite database layer for personalized campus data (campus_cache.db)."""
-from pathlib import Path
+import re
 import sqlite3
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any
 
 # database.py is located at src/kgp_mcp/infrastructure/database.py -> 4 parents to project root
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent.parent
 DATA_DIR = ROOT_DIR / "data"
 DB_PATH = DATA_DIR / "campus_cache.db"
+
+DAY_ORDER = {
+    "Monday": 1,
+    "Tuesday": 2,
+    "Wednesday": 3,
+    "Thursday": 4,
+    "Friday": 5,
+    "Saturday": 6,
+    "Sunday": 7,
+}
+
+
+def parse_time_to_minutes(time_str: str | None) -> int | None:
+    """Convert '08:00 AM', '03:00 PM', or '14:30' to minutes since midnight."""
+    if not time_str:
+        return None
+    s = str(time_str).strip().upper()
+    m = re.search(r"(\d{1,2}):(\d{2})\s*([AP]M)?", s)
+    if not m:
+        return None
+    hour = int(m.group(1))
+    minute = int(m.group(2))
+    period = m.group(3)
+    if period == "PM" and hour < 12:
+        hour += 12
+    elif period == "AM" and hour == 12:
+        hour = 0
+    return hour * 60 + minute
+
+
+def normalize_time_24h(time_str: str | None) -> str:
+    """Normalize '08:00 AM' / '3:05 PM' / '14:30' to zero-padded 24-hour 'HH:MM'.
+
+    Returns the stripped input unchanged if it cannot be parsed.
+    """
+    mins = parse_time_to_minutes(time_str)
+    if mins is None:
+        return str(time_str or "").strip()
+    return f"{mins // 60:02d}:{mins % 60:02d}"
+
+
+def _migrate_times_to_24h(db: sqlite3.Connection) -> None:
+    """Idempotent, non-destructive migration of legacy 12-hour strings to 24-hour HH:MM."""
+    rows = db.execute(
+        "SELECT id, start_time, end_time FROM user_classes "
+        "WHERE UPPER(start_time) LIKE '%M' OR UPPER(end_time) LIKE '%M'"
+    ).fetchall()
+    for row_id, start, end in rows:
+        db.execute(
+            "UPDATE user_classes SET start_time = ?, end_time = ? WHERE id = ?",
+            (normalize_time_24h(start), normalize_time_24h(end), row_id),
+        )
 
 
 def init_db_sync() -> None:
@@ -27,10 +80,11 @@ def init_db_sync() -> None:
         """)
         db.execute("CREATE INDEX IF NOT EXISTS idx_user_classes_user ON user_classes (user_id)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_user_classes_day ON user_classes (user_id, day_of_week)")
+        _migrate_times_to_24h(db)
         db.commit()
 
 
-def insert_classes_sync(user_id: str, classes_list: List[Dict[str, Any]]) -> None:
+def insert_classes_sync(user_id: str, classes_list: list[dict[str, Any]]) -> None:
     """Clear existing classes for user_id and insert freshly synced classes synchronously."""
     init_db_sync()
     with sqlite3.connect(DB_PATH) as db:
@@ -45,15 +99,15 @@ def insert_classes_sync(user_id: str, classes_list: List[Dict[str, Any]]) -> Non
                 str(c.get("course_code") or "").strip().upper(),
                 str(c.get("course_name") or "").strip(),
                 str(c.get("day_of_week") or "").strip().capitalize(),
-                str(c.get("start_time") or "").strip(),
-                str(c.get("end_time") or "").strip(),
+                normalize_time_24h(c.get("start_time")),
+                normalize_time_24h(c.get("end_time")),
                 str(c.get("location") or "Not specified").strip(),
             ))
         db.commit()
 
 
-def get_classes_sync(user_id: str, target_day: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Retrieve scheduled classes for user_id synchronously, optionally filtered by day_of_week."""
+def get_classes_sync(user_id: str, target_day: str | None = None) -> list[dict[str, Any]]:
+    """Retrieve scheduled classes for user_id synchronously, sorted chronologically."""
     if not DB_PATH.exists():
         return []
 
@@ -66,28 +120,25 @@ def get_classes_sync(user_id: str, target_day: Optional[str] = None) -> List[Dic
                 SELECT id, user_id, course_code, course_name, day_of_week, start_time, end_time, location
                 FROM user_classes
                 WHERE user_id = ? AND day_of_week = ?
-                ORDER BY start_time ASC
             """, (user_id, day_clean))
         else:
             cursor = db.execute("""
                 SELECT id, user_id, course_code, course_name, day_of_week, start_time, end_time, location
                 FROM user_classes
                 WHERE user_id = ?
-                ORDER BY 
-                    CASE day_of_week
-                        WHEN 'Monday' THEN 1
-                        WHEN 'Tuesday' THEN 2
-                        WHEN 'Wednesday' THEN 3
-                        WHEN 'Thursday' THEN 4
-                        WHEN 'Friday' THEN 5
-                        WHEN 'Saturday' THEN 6
-                        WHEN 'Sunday' THEN 7
-                        ELSE 8
-                    END,
-                    start_time ASC
             """, (user_id,))
-        rows = cursor.fetchall()
-        return [dict(row) for row in rows]
+        rows = [dict(row) for row in cursor.fetchall()]
+
+    def _sort_key(row: dict[str, Any]) -> tuple[int, int, str]:
+        mins = parse_time_to_minutes(row.get("start_time"))
+        return (
+            DAY_ORDER.get(str(row.get("day_of_week") or ""), 8),
+            mins if mins is not None else 9999,
+            str(row.get("course_code") or ""),
+        )
+
+    rows.sort(key=_sort_key)
+    return rows
 
 
 async def init_db() -> None:
@@ -95,11 +146,11 @@ async def init_db() -> None:
     init_db_sync()
 
 
-async def insert_classes(user_id: str, classes_list: List[Dict[str, Any]]) -> None:
+async def insert_classes(user_id: str, classes_list: list[dict[str, Any]]) -> None:
     """Clear existing classes for user_id and insert freshly synced classes."""
     insert_classes_sync(user_id, classes_list)
 
 
-async def get_classes(user_id: str, target_day: Optional[str] = None) -> List[Dict[str, Any]]:
+async def get_classes(user_id: str, target_day: str | None = None) -> list[dict[str, Any]]:
     """Retrieve scheduled classes for user_id, optionally filtered by day_of_week."""
     return get_classes_sync(user_id, target_day)

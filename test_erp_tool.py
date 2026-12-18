@@ -1,5 +1,7 @@
 import asyncio
+
 from kgp_mcp.server import get_erp_timetable
+
 
 async def main():
     print("Testing get_erp_timetable...")

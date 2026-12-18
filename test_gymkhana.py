@@ -1,6 +1,8 @@
 """Manual test: fetch and print Gymkhana data."""
 import asyncio
+
 import pytest
+
 
 @pytest.mark.asyncio
 async def test_api():
@@ -20,8 +22,8 @@ async def test_api():
 
 @pytest.mark.asyncio
 async def test_llm():
-    from kgp_mcp.config import GYMKHANA_LLM_SECTIONS
     from kgp_mcp.adapters.gymkhana_adapter import GymkhanaHTMLAdapter
+    from kgp_mcp.config import GYMKHANA_LLM_SECTIONS
 
     print("\n" + "=" * 70)
     print("TEST 2: Societies (LLM-based)")

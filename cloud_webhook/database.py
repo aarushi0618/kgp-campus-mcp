@@ -5,13 +5,12 @@ Provides async connection handling, SQLModel entity definitions
 Gracefully falls back to local SQLite (webhook.db) when DATABASE_URL is not set
 or when running in a local environment without SQLModel installed.
 """
+import os
+import sqlite3
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-import os
 from pathlib import Path
-import sqlite3
-from typing import Optional
-import uuid
 
 try:
     from dotenv import load_dotenv
@@ -46,9 +45,9 @@ if "sslmode=require" in DATABASE_URL:
     DATABASE_URL = DATABASE_URL.replace("sslmode=require", "ssl=require")
 
 try:
-    from sqlmodel import SQLModel, Field
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlmodel import Field, SQLModel
     from sqlmodel.ext.asyncio.session import AsyncSession
-    from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
     HAS_SQLMODEL = True
 except ImportError:
@@ -90,25 +89,25 @@ if HAS_SQLMODEL:
         raw_message: str = Field(
             description="Original text message received from notification",
         )
-        event_title: Optional[str] = Field(
+        event_title: str | None = Field(
             default=None,
             index=True,
             description="Extracted title of the event",
         )
-        event_date: Optional[str] = Field(
+        event_date: str | None = Field(
             default=None,
             index=True,
             description="Extracted date of event (YYYY-MM-DD)",
         )
-        event_time: Optional[str] = Field(
+        event_time: str | None = Field(
             default=None,
             description="Extracted time of event (HH:MM)",
         )
-        venue: Optional[str] = Field(
+        venue: str | None = Field(
             default=None,
             description="Extracted location/venue/link",
         )
-        description: Optional[str] = Field(
+        description: str | None = Field(
             default=None,
             description="Short summary of the event",
         )
@@ -132,7 +131,7 @@ if HAS_SQLMODEL:
             index=True,
             description="Student Roll Number (e.g. 25CH10025)",
         )
-        course_code: Optional[str] = Field(
+        course_code: str | None = Field(
             default=None,
             index=True,
             description="Course code (e.g. CH21205) if applicable",
@@ -165,11 +164,11 @@ else:
     class WhatsAppEvent:  # type: ignore[no-redef]
         group_name: str
         raw_message: str
-        event_title: Optional[str] = None
-        event_date: Optional[str] = None
-        event_time: Optional[str] = None
-        venue: Optional[str] = None
-        description: Optional[str] = None
+        event_title: str | None = None
+        event_date: str | None = None
+        event_time: str | None = None
+        venue: str | None = None
+        description: str | None = None
         id: uuid.UUID = field(default_factory=uuid.uuid4)
         extracted_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -179,7 +178,7 @@ else:
         title: str
         due_date: str
         due_time: str = "23:59"
-        course_code: Optional[str] = None
+        course_code: str | None = None
         urgency_weight: float = 1.0
         raw_email: str = ""
         id: uuid.UUID = field(default_factory=uuid.uuid4)
@@ -292,6 +291,9 @@ async def save_deadline(
         urgency = float(extracted_data.get("urgency_weight") or 1.0)
     except (ValueError, TypeError):
         urgency = 1.0
+
+    if not str(extracted_data.get("due_date") or "").strip():
+        raise ValueError("due_date is required to save an academic deadline")
 
     if HAS_SQLMODEL and not DATABASE_URL.startswith("sqlite"):
         async with async_session_factory() as session:

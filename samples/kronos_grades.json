@@ -1,0 +1,5 @@
+[
+  {"course_code": "CH21202", "title": "Mass Transfer I", "professor": "Prof. A. Sharma", "semester": "Autumn 2024", "EX": 12, "A": 30, "B": 41, "C": 22, "D": 9, "P": 4, "F": 2, "data_source": "Sample fixture (MetaKGP Kronos format)", "last_updated": "2025-01-15"},
+  {"course_code": "CH21202", "title": "Mass Transfer I", "professor": "Prof. B. Das", "semester": "Autumn 2023", "EX": 8, "A": 26, "B": 38, "C": 25, "D": 12, "P": 6, "F": 5, "data_source": "Sample fixture (MetaKGP Kronos format)", "last_updated": "2024-01-10"},
+  {"course_code": "CS21203", "title": "Algorithms - I", "professor": "Prof. R. Sen", "semester": "Autumn 2024", "EX": 20, "A": 45, "B": 50, "C": 20, "D": 6, "P": 2, "F": 1, "data_source": "Sample fixture (KGP Grades format)", "last_updated": "2025-01-20"}
+]

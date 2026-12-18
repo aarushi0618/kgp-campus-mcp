@@ -13,7 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ.pop("DATABASE_URL", None)
 
 from extractor import extract_deadline_from_email, extract_event_details  # noqa: E402
-from database import init_db, save_deadline, save_event, LOCAL_SQLITE_PATH  # noqa: E402
+
+from database import LOCAL_SQLITE_PATH, init_db, save_deadline, save_event  # noqa: E402
 
 
 async def run_tests():

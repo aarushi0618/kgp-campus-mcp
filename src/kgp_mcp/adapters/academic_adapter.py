@@ -2,11 +2,12 @@
 import json
 import logging
 import os
-from pathlib import Path
 import re
-from typing import List
+from pathlib import Path
+
 from bs4 import BeautifulSoup
 from playwright.async_api import async_playwright
+
 from kgp_mcp.adapters.base import SourceAdapter
 from kgp_mcp.models.campus_entity import CampusEntity
 
@@ -27,7 +28,7 @@ class AcademicAdapter(SourceAdapter):
     async def fetch(self) -> list[dict]:
         if os.path.exists(DUMP_FILE):
             try:
-                with open(DUMP_FILE, "r", encoding="utf-8") as f:
+                with open(DUMP_FILE, encoding="utf-8") as f:
                     data = json.load(f)
                     if data:
                         return data
@@ -37,7 +38,7 @@ class AcademicAdapter(SourceAdapter):
         # Fast offline fallback: derive academic courses from erp_timetable_data.json if courses_dump.json is empty
         if os.path.exists(ERP_FALLBACK_FILE):
             try:
-                with open(ERP_FALLBACK_FILE, "r", encoding="utf-8") as f:
+                with open(ERP_FALLBACK_FILE, encoding="utf-8") as f:
                     erp_data = json.load(f)
                 timetables = erp_data.get("department_timetables", [])
                 if timetables:
@@ -85,7 +86,7 @@ class AcademicAdapter(SourceAdapter):
             await browser.close()
         return results
 
-    async def parse(self, raw: list[dict]) -> List[CampusEntity]:
+    async def parse(self, raw: list[dict]) -> list[CampusEntity]:
         if raw and isinstance(raw[0], dict) and "entity_type" in raw[0]:
             return [CampusEntity(**item) for item in raw]
 

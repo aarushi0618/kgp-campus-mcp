@@ -1,6 +1,7 @@
 """Temporary script to list all Gemini models available to the configured API key."""
 import os
 from pathlib import Path
+
 from google import genai
 
 try:

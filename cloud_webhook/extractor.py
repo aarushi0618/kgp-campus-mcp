@@ -3,12 +3,12 @@
 Includes multi-model automatic fallback across available Flash/Lite/Pro models
 to handle 404 NOT_FOUND and 503 UNAVAILABLE errors on the free tier.
 """
-from datetime import datetime
 import json
 import logging
 import os
-from pathlib import Path
 import re
+from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 try:
@@ -30,13 +30,11 @@ load_dotenv(_THIS_DIR.parent / ".env")
 
 logger = logging.getLogger("cloud_webhook.extractor")
 
-# Verified working models from client.models.list() supporting generateContent on the free tier
+# Verified working Gemini models supporting generateContent
 FALLBACK_MODELS = [
-    "models/gemini-3.5-flash-lite",
-    "models/gemini-3.8-flash",
-    "models/gemini-3.5-flash",
-    "models/gemini-3.6-flash",
-    "models/gemini-3.7-flash",
+    "models/gemini-2.5-flash",
+    "models/gemini-2.5-flash-lite",
+    "models/gemini-2.0-flash",
     "models/gemini-flash-lite-latest",
     "models/gemini-flash-latest",
 ]
@@ -85,10 +83,10 @@ Output ONLY the raw JSON object without markdown formatting.
 
 
 def _get_candidate_models() -> list[str]:
-    """Return ordered list of models to try, skipping retired 1.5/2.5 models."""
+    """Return ordered list of models to try, honoring GEMINI_MODEL first."""
     candidates: list[str] = []
     env_model = os.getenv("GEMINI_MODEL", "").strip()
-    if env_model and "1.5" not in env_model and "2.5" not in env_model:
+    if env_model and "1.5" not in env_model:
         normalized_env = env_model if env_model.startswith("models/") else f"models/{env_model}"
         candidates.append(normalized_env)
     for m in FALLBACK_MODELS:
@@ -106,6 +104,37 @@ def _clean_json_str(raw: str) -> str:
     return raw.strip()
 
 
+def _to_24h(value: Any) -> str | None:
+    """Normalize '5 PM', '5:30 pm', '17:00' to 24-hour 'HH:MM'; None when unparseable."""
+    if value is None:
+        return None
+    m = re.search(r"(\d{1,2})(?::(\d{2}))?\s*([AaPp])\.?[Mm]\.?", str(value))
+    if m:
+        hour, minute = int(m.group(1)), int(m.group(2) or 0)
+        if m.group(3).lower() == "p" and hour < 12:
+            hour += 12
+        elif m.group(3).lower() == "a" and hour == 12:
+            hour = 0
+    else:
+        m = re.search(r"\b(\d{1,2}):(\d{2})\b", str(value))
+        if not m:
+            return None
+        hour, minute = int(m.group(1)), int(m.group(2))
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _valid_iso_date(value: Any) -> str | None:
+    """Return the value only if it is a real YYYY-MM-DD date."""
+    if value is None:
+        return None
+    try:
+        return datetime.strptime(str(value).strip(), "%Y-%m-%d").strftime("%Y-%m-%d")
+    except ValueError:
+        return None
+
+
 def _normalize_extracted(data: dict[str, Any]) -> dict[str, Any]:
     """Ensure null/None strings are properly cast to None and keys match schema."""
     cleaned: dict[str, Any] = {}
@@ -116,6 +145,8 @@ def _normalize_extracted(data: dict[str, Any]) -> dict[str, Any]:
             cleaned[k] = None
         else:
             cleaned[k] = str(val).strip()
+    cleaned["event_time"] = _to_24h(cleaned.get("event_time"))
+    cleaned["event_date"] = _valid_iso_date(cleaned.get("event_date"))
     return cleaned
 
 
@@ -142,8 +173,8 @@ def _normalize_deadline(data: dict[str, Any]) -> dict[str, Any]:
     return {
         "is_academic": is_academic,
         "title": _clean_str(data.get("title")),
-        "due_date": _clean_str(data.get("due_date")),
-        "due_time": _clean_str(data.get("due_time"), default="23:59"),
+        "due_date": _valid_iso_date(_clean_str(data.get("due_date"))),
+        "due_time": _to_24h(_clean_str(data.get("due_time"))) or "23:59",
         "course_code": _clean_str(data.get("course_code")),
         "urgency_weight": urgency,
     }

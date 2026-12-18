@@ -5,7 +5,7 @@ import os
 import sqlite3
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ def init_db():
         conn.commit()
 
 
-def invalidate_cache(key: Optional[str] = None):
+def invalidate_cache(key: str | None = None):
     """Invalidate a specific cache key, or clear the entire SQLite cache if key is None."""
     if not DB_PATH.exists():
         return
@@ -51,7 +51,7 @@ def invalidate_cache(key: Optional[str] = None):
         logger.warning(f"Failed to invalidate cache: {e}")
 
 
-def get_cache(key: str, source_file: Optional[str] = None) -> Optional[Any]:
+def get_cache(key: str, source_file: str | None = None) -> Any | None:
     """Retrieve a value from cache if it hasn't expired and the underlying JSON file hasn't been modified."""
     if not DB_PATH.exists():
         return None
@@ -87,7 +87,7 @@ def get_cache(key: str, source_file: Optional[str] = None) -> Optional[Any]:
     return None
 
 
-def set_cache(key: str, value: Any, ttl_seconds: int = 86400, source_file: Optional[str] = None):
+def set_cache(key: str, value: Any, ttl_seconds: int = 86400, source_file: str | None = None):
     """Store a value in cache with a Time-To-Live (default 24 hours) and optional source_file mtime."""
     expires_at = time.time() + ttl_seconds
     serialized_value = json.dumps(value)

@@ -7,7 +7,7 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from google import genai
 from google.genai import types
@@ -23,7 +23,7 @@ def _load_env_file():
     if not ENV_FILE.exists():
         return
     try:
-        with open(ENV_FILE, "r", encoding="utf-8") as f:
+        with open(ENV_FILE, encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if not line or line.startswith("#") or "=" not in line:
@@ -43,12 +43,25 @@ _load_env_file()
 class LLMExtractor:
     """Convert unstructured text into structured JSON using Gemini."""
 
-    def __init__(self, api_key: Optional[str] = None, model: str = "gemini-3.8-flash"):
+    FALLBACK_MODELS = [
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+    ]
+
+    def __init__(self, api_key: str | None = None, model: str | None = None):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
-        self.model = model
+        self.model = model or os.getenv("GEMINI_MODEL", "").strip() or self.FALLBACK_MODELS[0]
         self.client = genai.Client(api_key=self.api_key) if self.api_key else None
         if not self.client:
             logger.warning("GEMINI_API_KEY not set; LLM extraction disabled.")
+
+    def _candidate_models(self) -> list[str]:
+        candidates = [self.model]
+        for fallback in self.FALLBACK_MODELS:
+            if fallback not in candidates:
+                candidates.append(fallback)
+        return candidates
 
     async def extract(
         self,
@@ -56,7 +69,7 @@ class LLMExtractor:
         schema_description: str,
         example_json: str,
         max_chars: int = 20000,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Extract a JSON array of items from raw text."""
         if not self.client:
             return []
@@ -79,18 +92,23 @@ TEXT:
 {raw_text[:max_chars]}
 \"\"\"
 """
-        try:
-            response = await self.client.aio.models.generate_content(
-                model=self.model,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=0.1,
-                ),
-            )
-            data = json.loads(response.text)
-            return data if isinstance(data, list) else []
+        for model_name in self._candidate_models():
+            try:
+                response = await self.client.aio.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.1,
+                    ),
+                )
+                response_text = response.text if response and response.text else ""
+                if not response_text:
+                    logger.warning(f"LLM extraction returned empty response for model {model_name}")
+                    continue
+                data = json.loads(response_text)
+                return data if isinstance(data, list) else []
+            except Exception as e:
+                logger.warning(f"LLM extraction failed for model {model_name}: {e}")
 
-        except Exception:
-            logger.exception("LLM extraction failed")
-            return []
+        return []

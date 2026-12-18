@@ -1,6 +1,6 @@
 """Tests for Gymkhana adapters."""
-from kgp_mcp.adapters.gymkhana_api_adapter import GymkhanaAPIAdapter
 from kgp_mcp.adapters.gymkhana_adapter import GymkhanaHTMLAdapter
+from kgp_mcp.adapters.gymkhana_api_adapter import GymkhanaAPIAdapter
 
 
 def test_api_adapter_to_entity_event():

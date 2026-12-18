@@ -1,6 +1,8 @@
 """Master verification for Day 2 (Oct 6)."""
 import asyncio
+
 from bs4 import BeautifulSoup
+
 
 def check(name, cond, detail=""):
     print(f"{'✅ PASS' if cond else '❌ FAIL'} | {name}")

@@ -5,7 +5,6 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import List
 
 from bs4 import BeautifulSoup
 from playwright.async_api import async_playwright
@@ -26,12 +25,12 @@ class FacultyAdapter(SourceAdapter):
         self.seed_url = "https://www.iitkgp.ac.in/department/AE"
         self.departments = {}
 
-    async def get_entities(self) -> List[CampusEntity]:
+    async def get_entities(self) -> list[CampusEntity]:
         """Override the base method to load parsed models directly from disk."""
         # 1. FAST PATH: Load fully parsed CampusEntity objects instantly
         if os.path.exists(DUMP_FILE):
             logger.info(f"Loading parsed faculty from cache: {DUMP_FILE}")
-            with open(DUMP_FILE, "r", encoding="utf-8") as f:
+            with open(DUMP_FILE, encoding="utf-8") as f:
                 data = json.load(f)
                 return [CampusEntity(**item) for item in data]
 
@@ -39,13 +38,13 @@ class FacultyAdapter(SourceAdapter):
         logger.info("No local cache found. Scraping all departments (takes ~40s)...")
         raw = await self.fetch()
         entities = await self.parse(raw)
-        
+
         # 3. Save the parsed Pydantic models to disk
         os.makedirs(os.path.dirname(DUMP_FILE), exist_ok=True)
         with open(DUMP_FILE, "w", encoding="utf-8") as f:
             json.dump([e.model_dump(mode="json") for e in entities], f)
         logger.info(f"Saved {len(entities)} parsed faculty to {DUMP_FILE}")
-        
+
         return entities
 
     async def fetch(self) -> list[dict]:
@@ -53,17 +52,17 @@ class FacultyAdapter(SourceAdapter):
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(headless=True)
             context = await browser.new_context(ignore_https_errors=True)
-            
+
             self.departments = await self._discover_departments(context)
             results = []
             dept_items = list(self.departments.items())
             batch_size = 4
-            
+
             for i in range(0, len(dept_items), batch_size):
                 batch = dept_items[i:i+batch_size]
                 tasks = [self._fetch_dept(context, code, name) for code, name in batch]
                 results.extend(await asyncio.gather(*tasks))
-                await asyncio.sleep(0.5) 
+                await asyncio.sleep(0.5)
 
             await browser.close()
             return results
@@ -85,10 +84,11 @@ class FacultyAdapter(SourceAdapter):
             pass
         finally:
             await page.close()
-            
+
         fallback = {"AE": "Aerospace Engineering", "CS": "Computer Science", "ME": "Mechanical", "EE": "Electrical"}
         for k, v in fallback.items():
-            if k not in depts: depts[k] = v
+            if k not in depts:
+                depts[k] = v
         return depts
 
     async def _fetch_dept(self, context, dept_code: str, dept_name: str) -> dict:
@@ -99,9 +99,9 @@ class FacultyAdapter(SourceAdapter):
             try:
                 await page.wait_for_selector("select#show_people_former_staff", timeout=5000)
                 await page.select_option("select#show_people_former_staff", "faculty")
-                await page.wait_for_timeout(4000) 
+                await page.wait_for_timeout(4000)
             except Exception:
-                pass 
+                pass
             html = await page.content()
             return {"dept_code": dept_code, "dept_name": dept_name, "url": url, "html": html}
         except Exception:
@@ -109,30 +109,34 @@ class FacultyAdapter(SourceAdapter):
         finally:
             await page.close()
 
-    async def parse(self, raw: list[dict]) -> List[CampusEntity]:
+    async def parse(self, raw: list[dict]) -> list[CampusEntity]:
         """Parse raw HTML into Pydantic models."""
-        entities = []
+        entities: list[CampusEntity] = []
         for page in raw:
-            if not page["html"]: continue
+            if not page["html"]:
+                continue
             soup = BeautifulSoup(page["html"], "html.parser")
             dept_code = page["dept_code"]
             dept_name = page["dept_name"]
             url = page["url"]
-            
+
             for div in soup.find_all("div"):
                 text = div.get_text("\n", strip=True)
                 if "@" in text and len(text) < 1000:
                     lines = [line.strip() for line in text.split("\n") if line.strip()]
-                    if not lines: continue
+                    if not lines:
+                        continue
                     name = lines[0]
-                    if name.lower() in ["faculty", "faculty members", "people", "view profile", "email"]: continue
-                    if "message from" in name.lower() or "head of the" in name.lower(): continue
-                        
+                    if name.lower() in ["faculty", "faculty members", "people", "view profile", "email"]:
+                        continue
+                    if "message from" in name.lower() or "head of the" in name.lower():
+                        continue
+
                     email = "Not found"
                     research_area = "Not specified"
                     designation = "Faculty"
                     has_prof_title = False
-                    
+
                     for i, line in enumerate(lines):
                         if "@" in line and " " not in line:
                             email = line
@@ -145,14 +149,17 @@ class FacultyAdapter(SourceAdapter):
                                 research_area = match.group(1).strip()
                             elif i + 1 < len(lines):
                                 research_area = lines[i+1].strip()
-                    
-                    if any(prefix in email.lower() for prefix in ["head@", "dean@", "chairperson@", "office@", "hod@"]): continue
-                    if not has_prof_title and "Prof" not in text and "Dr" not in text: continue
-                    if any(e.metadata.get("email") == email for e in entities): continue
+
+                    if any(prefix in email.lower() for prefix in ["head@", "dean@", "chairperson@", "office@", "hod@"]):
+                        continue
+                    if not has_prof_title and "Prof" not in text and "Dr" not in text:
+                        continue
+                    if any(e.metadata.get("email") == email for e in entities):
+                        continue
 
                     entities.append(self.to_campus_entity({
                         "name": name, "email": email, "designation": designation,
-                        "research_area": research_area, "dept_code": dept_code, 
+                        "research_area": research_area, "dept_code": dept_code,
                         "dept_name": dept_name, "url": url
                     }))
         return entities

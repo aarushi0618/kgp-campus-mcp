@@ -1,35 +1,46 @@
 """KGP Campus Intelligence MCP Server (MCP SDK v2)."""
+import argparse
 import asyncio
-from datetime import datetime
 import json
 import logging
-from pathlib import Path
 import re
 import traceback
-from typing import Optional
+from pathlib import Path
+from typing import Any, Literal
 
 from mcp.server import MCPServer
 
-from kgp_mcp.adapters.erp_adapter import ERPAdapter
 from kgp_mcp.adapters.academic_adapter import AcademicAdapter
 from kgp_mcp.adapters.calendar_adapter import CalendarAdapter
-from kgp_mcp.adapters.location_adapter import LocationAdapter
+from kgp_mcp.adapters.erp_adapter import ERPAdapter
 from kgp_mcp.adapters.faculty_adapter import FacultyAdapter
+from kgp_mcp.adapters.gymkhana_adapter import GymkhanaCampusAdapter, GymkhanaHTMLAdapter
 from kgp_mcp.adapters.gymkhana_api_adapter import GymkhanaAPIAdapter
-from kgp_mcp.adapters.gymkhana_adapter import GymkhanaHTMLAdapter
+from kgp_mcp.adapters.location_adapter import LocationAdapter
 from kgp_mcp.config import GYMKHANA_LLM_SECTIONS
-from kgp_mcp.infrastructure.cache import get_cache, set_cache, init_db as init_cache_db
-from kgp_mcp.infrastructure.database import (
-    get_classes,
-    init_db as init_campus_db,
-    DB_PATH as CAMPUS_DB_PATH,
-)
+from kgp_mcp.domain.scheduling import find_free_gaps
+from kgp_mcp.infrastructure import course_store
+from kgp_mcp.infrastructure.cache import get_cache, set_cache
+from kgp_mcp.infrastructure.cache import init_db as init_cache_db
+from kgp_mcp.infrastructure.database import get_classes
 from kgp_mcp.infrastructure.osm_client import OSMClient
 from kgp_mcp.models.campus_entity import CampusEntity
+from kgp_mcp.services.insights_service import get_course_insights as _get_course_insights
 from kgp_mcp.services.planner_service import (
-    get_fused_daily_timeline as _get_fused_daily_timeline,
     SYSTEM_DIRECTIVE_TEXT,
 )
+from kgp_mcp.services.planner_service import (
+    get_fused_daily_timeline as _get_fused_daily_timeline,
+)
+from kgp_mcp.services.planner_service import (
+    smart_activity_planner as _smart_activity_planner,
+)
+from kgp_mcp.services.schedule_service import (
+    build_schedule,
+    parse_date,
+    resolve_user_id,
+)
+from kgp_mcp.services.schedule_service import export_schedule_ics as _export_schedule_ics
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -118,7 +129,7 @@ def _make_no_results_entity(tool_name: str, message: str = "The tool ran but fou
     ]
 
 
-async def _get_cached_entities(cache_key: str, adapter, ttl: int = 86400, source_file: Optional[str] = None) -> list[CampusEntity]:
+async def _get_cached_entities(cache_key: str, adapter, ttl: int = 86400, source_file: str | None = None) -> list[CampusEntity]:
     """Helper to load CampusEntity list from SQLite cache (auto-invalidated if source_file is modified)."""
     try:
         cached = get_cache(cache_key, source_file=source_file)
@@ -144,7 +155,7 @@ async def _get_cached_entities(cache_key: str, adapter, ttl: int = 86400, source
 
 # ---------------- Core Tools ----------------
 @mcp.tool()
-async def search_courses(query: Optional[str] = None) -> list[CampusEntity]:
+async def search_courses(query: str | None = None) -> list[CampusEntity]:
     """Search academic courses by keyword across all departments."""
     try:
         entities = await _get_cached_entities(
@@ -160,28 +171,58 @@ async def search_courses(query: Optional[str] = None) -> list[CampusEntity]:
                 or q in (e.description or "").lower()
                 or q in str(e.metadata.get("course_code", "")).lower()
             ]
+            # Rank by SQLite FTS5 relevance when the ERP course store has been built
+            rank = {r["course_code"]: i for i, r in enumerate(course_store.search_courses_fts(q))}
+            if rank:
+                results.sort(key=lambda e: rank.get(str(e.metadata.get("course_code", "")).upper(), len(rank)))
         return results
     except Exception as e:
         return _log_and_make_error_entity("search_courses", e)
 
 
+_IGNORED_FACULTY_TITLES = {
+    "announcements",
+    "about the department",
+    "faculty",
+    "faculty members",
+    "people",
+    "view profile",
+    "email",
+}
+
+
+def _is_valid_faculty_entity(entity: CampusEntity) -> bool:
+    title_clean = (entity.title or "").strip().lower()
+    if not title_clean or title_clean in _IGNORED_FACULTY_TITLES:
+        return False
+    return not title_clean.startswith("about the ")
+
+
 @mcp.tool()
-async def search_faculty(query: Optional[str] = None, department: Optional[str] = None) -> list[CampusEntity]:
+async def search_faculty(query: str | None = None, department: str | None = None) -> list[CampusEntity]:
     """Search for faculty members by name, research area, or department."""
     try:
         entities = await _get_cached_entities(
             "faculty_all", _faculty_adapter, ttl=86400, source_file=str(FACULTY_DATA_FILE)
         )
-        results = entities
+        results = [e for e in entities if _is_valid_faculty_entity(e)]
 
         if department:
             d = department.lower().strip()
             target_code = DEPT_MAP.get(d, d.upper())
-            results = [
-                e for e in results
-                if target_code == str(e.metadata.get("department_code", "")).upper()
-                or d in str(e.metadata.get("department_name", "")).lower()
-            ]
+            strict_code_match = (d in DEPT_MAP) or (len(d) == 2 and d.isalpha())
+            if strict_code_match:
+                results = [
+                    e for e in results
+                    if target_code == str(e.metadata.get("department_code", "")).upper()
+                ]
+            else:
+                dept_pattern = re.compile(rf"\b{re.escape(d)}\b", re.IGNORECASE)
+                results = [
+                    e for e in results
+                    if target_code == str(e.metadata.get("department_code", "")).upper()
+                    or bool(dept_pattern.search(str(e.metadata.get("department_name", ""))))
+                ]
 
         if query:
             q = query.lower().strip()
@@ -200,7 +241,7 @@ async def search_faculty(query: Optional[str] = None, department: Optional[str] 
 
 
 @mcp.tool()
-async def get_erp_timetable(department: Optional[str] = None, subject_code: Optional[str] = None) -> list[CampusEntity]:
+async def get_erp_timetable(department: str | None = None, subject_code: str | None = None) -> list[CampusEntity]:
     """Find the room number, professors, and schedule for a specific subject code (e.g., 'CH21202') or department (e.g., 'CH')."""
     try:
         if not ERP_DATA_FILE.exists():
@@ -247,7 +288,7 @@ async def get_erp_timetable(department: Optional[str] = None, subject_code: Opti
 
 
 @mcp.tool()
-async def search_locations(query: Optional[str] = None, facility_type: Optional[str] = None) -> list[CampusEntity]:
+async def search_locations(query: str | None = None, facility_type: str | None = None) -> list[CampusEntity]:
     """Search campus buildings and facilities (halls, departments, etc.)."""
     try:
         entities = await _get_cached_entities(
@@ -267,12 +308,21 @@ async def search_locations(query: Optional[str] = None, facility_type: Optional[
 
 
 @mcp.tool()
-async def get_academic_calendar(academic_year: Optional[str] = "2026-27", category: Optional[str] = "calendar") -> list[CampusEntity]:
+async def get_academic_calendar(academic_year: str | None = "2026-27", category: str | None = "calendar") -> list[CampusEntity]:
     """Retrieve the academic calendar or important dates/notices."""
     try:
         results = await _get_cached_entities(f"calendar_{academic_year or '2026-27'}", _calendar_adapter, ttl=86400)
+        cat = (category or "").strip().lower()
+        if cat and cat not in ("calendar", "all"):
+            results = [
+                e for e in results
+                if cat in (e.title or "").lower() or cat in (e.description or "").lower()
+            ]
         if not results:
-            return _make_no_results_entity("get_academic_calendar", f"No calendar entries found for year='{academic_year}'")
+            return _make_no_results_entity(
+                "get_academic_calendar",
+                f"No calendar entries found for year='{academic_year}', category='{category}'",
+            )
         return results
     except Exception as e:
         return _log_and_make_error_entity("get_academic_calendar", e)
@@ -280,10 +330,10 @@ async def get_academic_calendar(academic_year: Optional[str] = "2026-27", catego
 
 # ---------------- Gymkhana Tools ----------------
 @mcp.tool()
-async def find_gymkhana_events(query: Optional[str] = None, category: Optional[str] = None) -> list[CampusEntity]:
+async def find_gymkhana_events(query: str | None = None, category: str | None = None) -> list[CampusEntity]:
     """Find upcoming events from the TSG Gymkhana portal."""
     try:
-        entities = await _gymkhana_events_api.get_entities()
+        entities = await _get_cached_entities("gymkhana_events", _gymkhana_events_api, ttl=3600)
 
         if query:
             q = str(query).lower().strip()
@@ -315,14 +365,14 @@ async def find_gymkhana_events(query: Optional[str] = None, category: Optional[s
 
 
 @mcp.tool()
-async def find_societies(query: Optional[str] = None, category: Optional[str] = None) -> list[CampusEntity]:
+async def find_societies(query: str | None = None, category: str | None = None) -> list[CampusEntity]:
     """Find student societies/clubs at IIT KGP by name or category."""
     try:
         if not DATA_FILE.exists():
             logger.warning(f"Societies dump not found at {DATA_FILE}")
             return _make_no_results_entity("find_societies", f"Societies dump file missing at {DATA_FILE}")
 
-        with open(DATA_FILE, "r", encoding="utf-8") as f:
+        with open(DATA_FILE, encoding="utf-8") as f:
             socs = json.load(f)
 
         results = []
@@ -420,7 +470,7 @@ async def get_technology_committee() -> list[CampusEntity]:
 
 # ---------------- Personalized Class Schedule Tools ----------------
 @mcp.tool()
-async def get_user_schedule(user_id: str, target_day: Optional[str] = None) -> str:
+async def get_user_schedule(user_id: str, target_day: str | None = None) -> str:
     """Fetch the student's personalized class schedule from the local SQLite shadow sync database."""
     try:
         user_clean = str(user_id or "").strip().upper()
@@ -457,7 +507,7 @@ async def get_user_schedule(user_id: str, target_day: Optional[str] = None) -> s
             lines.append(f"- **{time_str}** | `{code}` {name} | 📍 Room: **{room}**")
 
         return "\n".join(lines)
-    except Exception as e:
+    except Exception:
         error_msg = traceback.format_exc()
         logger.error(f"get_user_schedule crashed: {error_msg}")
         try:
@@ -469,102 +519,23 @@ async def get_user_schedule(user_id: str, target_day: Optional[str] = None) -> s
         return "No schedule found. Please run python erp_shadow_sync.py in your terminal to sync your ERP timetable."
 
 
-def _parse_time_minutes(time_str: str) -> Optional[int]:
-    """Parse time string like '10:00 AM' or '14:30' into minutes since midnight."""
-    if not time_str:
-        return None
-    time_str = time_str.strip().upper()
-    m = re.search(r"(\d{1,2}):(\d{2})\s*([AP]M)?", time_str)
-    if not m:
-        return None
-    hour = int(m.group(1))
-    minute = int(m.group(2))
-    period = m.group(3)
-    if period == "PM" and hour < 12:
-        hour += 12
-    elif period == "AM" and hour == 12:
-        hour = 0
-    return hour * 60 + minute
-
-
 @mcp.tool()
 async def smart_activity_planner(
     user_id: str,
-    current_location: Optional[str] = None,
-    focus_level: Optional[str] = None,
+    current_location: str | None = None,
+    focus_level: str | None = None,
+    target_date: str | None = None,
+    current_time: str | None = None,
 ) -> str:
-    """Dynamic activity and study planner that reasons over today's timetable and user location."""
+    """Dynamic activity and study planner that reasons over timetable, deadlines, events, location, and focus."""
     try:
-        user_clean = str(user_id or "").strip().upper()
-        if not user_clean:
-            return "Please provide your student Roll Number."
-
-        today_name = datetime.now().strftime("%A")
-        today_classes = await get_classes(user_clean, target_day=today_name)
-
-        # Check if the user has a class soon (within the next 120 minutes or currently underway)
-        now = datetime.now()
-        now_minutes = now.hour * 60 + now.minute
-        upcoming_class = None
-
-        for c in today_classes:
-            start_min = _parse_time_minutes(c.get("start_time"))
-            end_min = _parse_time_minutes(c.get("end_time"))
-            if start_min is not None:
-                # Class in next 120 min OR ongoing right now
-                if (start_min - 120 <= now_minutes <= (end_min or (start_min + 60))):
-                    upcoming_class = c
-                    break
-
-        # Hard Stop Dynamic Elicitation Directive
-        # If user has a class/deadline soon AND focus_level is None: STOP and ask user
-        if upcoming_class and not focus_level:
-            return (
-                "SYSTEM DIRECTIVE: You must STOP and ask the user: "
-                "'Are you able to focus where you are right now, or are you feeling distracted?' "
-                "Wait for the user to reply, then call this tool again with the focus_level parameter."
-            )
-
-        # If all parameters are provided, return recommendation based on schedule, location, and focus level
-        lines = [f"### 🎯 Smart Study & Activity Recommendation for {user_clean}"]
-        lines.append(f"- **Today**: {today_name} ({len(today_classes)} classes on schedule)")
-        if current_location:
-            lines.append(f"- **Current Location**: {current_location}")
-        if focus_level:
-            lines.append(f"- **Focus State**: {focus_level.title()}")
-        lines.append("")
-
-        focus_clean = (focus_level or "").lower()
-        if upcoming_class:
-            c_code = upcoming_class.get("course_code")
-            c_name = upcoming_class.get("course_name") or c_code
-            c_loc = upcoming_class.get("location", "classroom")
-            c_time = upcoming_class.get("start_time")
-            lines.append(f"⚠️ **Upcoming Class Soon**: `{c_code}` ({c_name}) at **{c_time}** in **{c_loc}**.")
-
-            if "distract" in focus_clean or "low" in focus_clean or "tired" in focus_clean:
-                lines.append(
-                    f"💡 **Recommendation**: Since you're feeling distracted/low focus, take a 10-minute quiet walk "
-                    f"towards {c_loc} or grab water at the department lobby before class begins. Avoid starting heavy deep work now."
-                )
-            else:
-                lines.append(
-                    f"💡 **Recommendation**: You have high focus! Use the remaining time near {c_loc} (e.g. Nalanda Classroom Complex study area) "
-                    f"for a quick 25-minute Pomodoro review of `{c_code}` lecture slides."
-                )
-        else:
-            if "distract" in focus_clean or "low" in focus_clean:
-                lines.append(
-                    "💡 **Recommendation**: No immediate classes found. Since focus is low, head to the Central Library "
-                    "or Nehru Museum cafe for a change of scenery and light revision."
-                )
-            else:
-                lines.append(
-                    "💡 **Recommendation**: Excellent focus state with no immediate class conflicts! "
-                    "Great window for a 90-minute deep work block on assignments or research in your department lab or Central Library."
-                )
-
-        return "\n".join(lines)
+        return await _smart_activity_planner(
+            user_id=user_id,
+            current_location=current_location,
+            focus_level=focus_level,
+            target_date=target_date,
+            current_time=current_time,
+        )
     except Exception as e:
         error_msg = traceback.format_exc()
         logger.error(f"smart_activity_planner crashed: {error_msg}")
@@ -596,8 +567,10 @@ async def get_fused_daily_timeline(user_id: str, target_date: str) -> str:
 
 # ---------------- Unified Search ----------------
 @mcp.tool()
-async def search_all(query: str, limit: int = 20) -> dict:
+async def search_all(query: str, limit: int = 20) -> dict[str, Any]:
     """Unified cross-source search across academics, ERP timetable, events, locations, and societies."""
+    results_map: dict[str, list[dict[str, Any]]] = {}
+    errors: list[dict[str, str]] = []
     try:
         tasks = {
             "academic": search_courses(query),
@@ -606,20 +579,38 @@ async def search_all(query: str, limit: int = 20) -> dict:
             "locations": search_locations(query),
             "societies": find_societies(query=query),
         }
-        results = await asyncio.gather(*tasks.values(), return_exceptions=True)
-        response = {"query": query, "results": {}, "errors": []}
+        gathered = await asyncio.gather(*tasks.values(), return_exceptions=True)
 
-        for source_name, result in zip(tasks.keys(), results):
-            if isinstance(result, Exception):
-                response["errors"].append({"source": source_name, "error": str(result)})
-            else:
-                entities = [e.model_dump(mode="json") for e in (result or [])[:limit]]
-                response["results"][source_name] = entities
+        for source_name, result in zip(tasks.keys(), gathered):
+            if isinstance(result, BaseException):
+                errors.append({"source": source_name, "error": str(result)})
+                continue
 
-        return response
+            tool_errors = [e for e in result if e.id == "err" and e.title == "Tool Error"]
+            if tool_errors:
+                errors.append({"source": source_name, "error": tool_errors[0].description or "Tool Error"})
+                continue
+
+            real_entities = [e for e in result if e.id != "err"]
+            results_map[source_name] = [e.model_dump(mode="json") for e in real_entities[:limit]]
+
+        return {
+            "query": query,
+            "results": results_map,
+            "errors": errors,
+            "warnings": [
+                f"Source '{e['source']}' unavailable ({e['error'][:120]}); returning partial results from other sources."
+                for e in errors
+            ],
+        }
     except Exception as e:
         logger.error(f"search_all failed: {e}")
-        return {"query": query, "results": {}, "errors": [{"source": "search_all", "error": str(e)}]}
+        return {
+            "query": query,
+            "results": {},
+            "errors": [{"source": "search_all", "error": str(e)}],
+            "warnings": ["search_all failed entirely; no results available."],
+        }
 
 
 @mcp.tool()
@@ -631,6 +622,192 @@ def ping() -> str:
         return "pong"
 
 
+# ---------------- Events, Halls, Insights, Scheduling ----------------
+EventSubtypeFilter = Literal["election", "cultural", "technical", "sports", "notice"]
+_gymkhana_campus_adapter = GymkhanaCampusAdapter()
+
+
+@mcp.tool()
+async def find_events(
+    query: str | None = None,
+    subtype: EventSubtypeFilter | None = None,
+    confirmed_only: bool = False,
+    include_crawled: bool = False,
+) -> list[CampusEntity]:
+    """Find campus events tagged by subtype (election/cultural/technical/sports/notice).
+
+    Events lacking a confirmed date AND time carry timing_confirmed=false.
+    Set include_crawled=true to also crawl public Gymkhana pages (Crawl4AI or HTTP fallback).
+    """
+    try:
+        entities = await _get_cached_entities("gymkhana_events", _gymkhana_events_api, ttl=3600)
+        if include_crawled:
+            entities = entities + await _get_cached_entities("gymkhana_crawled", _gymkhana_campus_adapter, ttl=3600)
+        if query:
+            q = query.lower().strip()
+            entities = [
+                e for e in entities
+                if q in (e.title or "").lower() or q in (e.description or "").lower()
+                or q in str(e.metadata.get("society", "")).lower()
+            ]
+        if subtype:
+            entities = [e for e in entities if e.metadata.get("subtype") == subtype]
+        if confirmed_only:
+            entities = [e for e in entities if e.timing_confirmed]
+        entities = sorted(entities, key=lambda x: str(x.metadata.get("event_date", "")), reverse=True)
+        if not entities:
+            return _make_no_results_entity("find_events", f"No events for query='{query}', subtype='{subtype}'")
+        return entities
+    except Exception as e:
+        return _log_and_make_error_entity("find_events", e)
+
+
+async def _hall_matches(hall_name: str) -> list[CampusEntity]:
+    entities = await _get_cached_entities(
+        "locations_all", _location_adapter, ttl=604800, source_file=str(COORDINATES_DATA_FILE)
+    )
+    q = OSMClient._normalize(hall_name)
+    return [
+        e for e in entities
+        if e.metadata.get("facility_type") == "hostel"
+        and (q in OSMClient._normalize(e.title) or hall_name.lower().strip() in e.title.lower())
+    ]
+
+
+@mcp.tool()
+async def get_hall_info(hall_name: str) -> list[CampusEntity]:
+    """Get a hall of residence profile: warden, assistant wardens and coordinates."""
+    try:
+        matches = await _hall_matches(hall_name)
+        if not matches:
+            return _make_no_results_entity("get_hall_info", f"No hall matched '{hall_name}'.")
+        return matches
+    except Exception as e:
+        return _log_and_make_error_entity("get_hall_info", e)
+
+
+@mcp.tool()
+async def get_course_insights(course_code: str) -> dict[str, Any]:
+    """Join ERP course details (professor, credits, slots) with Kronos grade-distribution stats.
+
+    Always includes data_source and a caveat: historical, self-reported grades may not be
+    tied to the current professor.
+    """
+    try:
+        return await _get_course_insights(course_code)
+    except Exception as e:
+        logger.error(f"get_course_insights failed: {e}")
+        return {"ok": False, "course_code": course_code, "error": str(e)}
+
+
+@mcp.tool()
+async def export_schedule_ics(
+    start_date: str, end_date: str, output_path: str, user_id: str | None = None,
+) -> dict[str, Any]:
+    """Export merged classes, exams/tests and campus events as an .ics file.
+
+    Dates are YYYY-MM-DD. user_id defaults to $ROLL_NUMBER or the single synced user.
+    """
+    try:
+        return await _export_schedule_ics(start_date, end_date, output_path, user_id)
+    except Exception as e:
+        logger.error(f"export_schedule_ics failed: {e}")
+        return {"ok": False, "error": str(e)}
+
+
+@mcp.tool()
+async def find_free_time(
+    user_id: str | None = None, target_date: str = "today", min_minutes: int = 30,
+) -> dict[str, Any]:
+    """Deterministically compute free gaps (08:00-17:55) and conflicts for a day. No LLM time math."""
+    try:
+        from kgp_mcp.domain.scheduling import build_day_plan, combine
+        from kgp_mcp.services.planner_service import _resolve_date_and_weekday
+
+        user = resolve_user_id(user_id)
+        if not user:
+            return {"ok": False, "error": "Provide user_id (Roll Number)."}
+        iso, weekday = _resolve_date_and_weekday(target_date)
+        day = parse_date(iso)
+        items = [i for i in await build_schedule(user, day, day) if i.start.date() == day]
+        plan = build_day_plan(day, items, min_gap_minutes=max(1, min_minutes))
+        gaps = find_free_gaps(items, combine(day, "08:00"), combine(day, "17:55"), max(1, min_minutes))
+        return {
+            "ok": True, "user_id": user, "date": iso, "weekday": weekday,
+            "items": [{"title": i.title, "kind": i.kind, "start": f"{i.start:%H:%M}", "end": f"{i.end:%H:%M}"} for i in plan.items],
+            "free_gaps": [{"start": f"{s:%H:%M}", "end": f"{e:%H:%M}", "minutes": int((e - s).total_seconds() // 60)} for s, e in gaps],
+            "conflicts": [
+                {"winner": c.winner.title, "loser": c.loser.title, "overlap_minutes": c.overlap_minutes}
+                for c in plan.conflicts
+            ],
+        }
+    except Exception as e:
+        logger.error(f"find_free_time failed: {e}")
+        return {"ok": False, "error": str(e)}
+
+
+# ---------------- MCP Resources (static / read-only) ----------------
+def _entities_json(entities: list[CampusEntity]) -> str:
+    return json.dumps([e.model_dump(mode="json") for e in entities if e.id != "err"], indent=2)
+
+
+@mcp.resource("kgp://academic/calendar/current", mime_type="application/json")
+async def calendar_resource() -> str:
+    """Current academic calendar entries."""
+    return _entities_json(await get_academic_calendar())
+
+
+@mcp.resource("kgp://locations/directory", mime_type="application/json")
+async def locations_resource() -> str:
+    """Directory of campus locations/halls."""
+    return _entities_json(await search_locations())
+
+
+@mcp.resource("kgp://halls/{hall_name}/profile", mime_type="application/json")
+async def hall_profile_resource(hall_name: str) -> str:
+    """Profile of one hall of residence."""
+    return _entities_json(await _hall_matches(hall_name))
+
+
+@mcp.resource("kgp://courses/{course_code}", mime_type="application/json")
+async def course_resource(course_code: str) -> str:
+    """ERP course details plus historical grade data (with caveat)."""
+    return json.dumps(await get_course_insights(course_code), indent=2, default=str)
+
+
+# ---------------- MCP Prompts ----------------
+@mcp.prompt(name="find_free_time", description="Find free slots in a student's day using deterministic tools.")
+def find_free_time_prompt(user_id: str, target_date: str = "today", min_minutes: int = 30) -> str:
+    return (
+        f"Find free time for student {user_id} on {target_date} (gaps of at least {min_minutes} minutes). "
+        f"Call the `find_free_time` tool with those arguments and report its free_gaps exactly. "
+        "Do NOT compute times yourself; mention any conflicts the tool returns."
+    )
+
+
+@mcp.prompt(name="plan_my_day", description="Plan a student's day across classes, deadlines and events.")
+def plan_my_day_prompt(user_id: str, target_date: str = "today", current_location: str = "") -> str:
+    return (
+        f"Plan the day {target_date} for student {user_id}. First call `get_fused_daily_timeline`, then "
+        f"`smart_activity_planner` (current_location='{current_location}'). If the planner returns a SYSTEM "
+        "DIRECTIVE, ask the user the question and re-call with focus_level. Use tool output for all times; "
+        "never do time arithmetic yourself. Offer `export_schedule_ics` at the end."
+    )
+
+
+def _run_cli(argv: list[str] | None = None) -> None:
+    """Entry point: STDIO (default) or Streamable HTTP transport."""
+    parser = argparse.ArgumentParser(description="KGP Campus Intelligence MCP server")
+    parser.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args(argv)
+    if args.transport == "streamable-http":
+        mcp.run(transport="streamable-http", host=args.host, port=args.port)
+    else:
+        mcp.run(transport="stdio")
+
+
 if __name__ == "__main__":
     logger.info("Starting KGP Campus MCP Server over STDIO...")
-    mcp.run(transport="stdio")
+    _run_cli()

@@ -7,14 +7,20 @@ Receives:
 Extracts structured campus events and academic deadlines using Google Gemini,
 and persists them into PostgreSQL/Supabase (or local SQLite).
 """
-from contextlib import asynccontextmanager
 import logging
 import sys
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
 
-from database import init_db, save_event, save_deadline
-from extractor import extract_event_details, extract_deadline_from_email
+try:
+    from .database import init_db, save_deadline, save_event
+    from .extractor import extract_deadline_from_email, extract_event_details
+except ImportError:
+    from extractor import extract_deadline_from_email, extract_event_details
+
+    from database import init_db, save_deadline, save_event
 
 # Configure logging
 logging.basicConfig(
@@ -115,7 +121,7 @@ async def receive_academic_email(payload: EmailPayload):
 
         # Step 2: If is_academic is true, save to the AcademicDeadline table
         is_academic = bool(extracted.get("is_academic")) if extracted else False
-        if is_academic and extracted.get("title"):
+        if is_academic and extracted.get("title") and extracted.get("due_date"):
             logger.info(
                 "Academic deadline detected: '%s' (urgency=%s). Saving to database...",
                 extracted.get("title"),
@@ -136,7 +142,9 @@ async def receive_academic_email(payload: EmailPayload):
             }
         else:
             logger.info("Email is not an academic deadline.")
-            return {"status": "success", "is_academic": False, "deadline_id": None}
+            reason = "missing_or_invalid_due_date" if is_academic else "not_academic"
+            logger.info("Email not saved: %s", reason)
+            return {"status": "success", "is_academic": is_academic, "deadline_id": None, "saved": False, "reason": reason}
 
     except Exception as e:
         # Always return 200 OK so upstream forwarders/MacroDroid do not retry
