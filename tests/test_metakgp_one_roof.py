@@ -13,7 +13,8 @@ import kgp_mcp.adapters as adapters_pkg
 import kgp_mcp.infrastructure.cache as cache_mod
 import kgp_mcp.infrastructure.entity_index as entity_index
 import kgp_mcp.server as server
-from kgp_mcp.adapters.base import SourceAdapter
+from kgp_mcp.adapters.base import SourceAdapter, parse_json_response
+from kgp_mcp.adapters.calendar_adapter import CalendarAdapter, is_pdf_bytes
 from kgp_mcp.adapters.chillzone_adapter import ChillZoneAdapter
 from kgp_mcp.adapters.gyfe_adapter import GYFEAdapter
 from kgp_mcp.adapters.iqps_adapter import IQPSAdapter, normalize_exam_type
@@ -265,8 +266,11 @@ async def test_adapter_health_tool_resource_and_http_route(isolated_stores: Path
 
     health = server.get_adapter_health()
     assert health["status"] in ("healthy", "degraded")
-    assert health["adapter_count"] >= 13
-    for key in ("metakgp_wiki", "iqps", "chillzone", "wimp", "gyfe", "naarad", "kronos"):
+    assert health["adapter_count"] >= 18
+    for key in (
+        "metakgp_wiki", "iqps", "chillzone", "wimp", "gyfe", "naarad", "kronos",
+        "gymkhana_campus", "gymkhana_awards", "gymkhana_elections", "gymkhana_gc_results", "crawl4ai",
+    ):
         assert key in health["adapters"]
     assert health["adapters"]["metakgp_wiki"]["last_fetch"] is not None
     assert health["adapters"]["chillzone"]["source_type"] == "fixture"
@@ -362,3 +366,34 @@ async def test_metakgp_adapters_fetch_parse_roundtrip_with_query(isolated_stores
         assert all(isinstance(e, CampusEntity) for e in entities)
         single = adapter.to_campus_entity(raw_pos[0])
         assert isinstance(single, CampusEntity)
+
+
+def test_parse_json_response_rejects_html_login_pages():
+    html_resp = httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, text="<!DOCTYPE html><html>Login</html>")
+    with pytest.raises(ValueError, match="HTML instead of JSON"):
+        parse_json_response(html_resp, "Naarad")
+
+    ok_resp = httpx.Response(200, headers={"content-type": "application/json"}, json={"notices": []})
+    assert parse_json_response(ok_resp, "Naarad") == {"notices": []}
+
+
+@pytest.mark.asyncio
+async def test_calendar_adapter_rejects_html_and_uses_json_fixture(tmp_path: Path):
+    assert is_pdf_bytes(b"%PDF-1.7\n...") is True
+    assert is_pdf_bytes(b"<!DOCTYPE html><html>Not Found</html>") is False
+
+    adapter = CalendarAdapter(
+        url="https://invalid.example.test/cal.pdf",
+        local_pdf_path=tmp_path / "missing.pdf",
+    )
+    with pytest.raises(ValueError, match="missing %PDF- header"):
+        await adapter.parse(b"<html>404 Not Found</html>")
+
+    # When remote returns HTML/fails and local PDF is missing/scanned, falls back cleanly to JSON fixture
+    with patch.object(adapter, "fetch", new=AsyncMock(side_effect=ValueError("missing %PDF- header"))):
+        entities = await adapter.get_entities()
+
+    assert len(entities) >= 10
+    assert adapter.last_source_type == "fixture"
+    assert all(e.entity_type == "calendar_entry" for e in entities)
+    assert any("MID-AUTUMN" in e.title.upper() for e in entities)

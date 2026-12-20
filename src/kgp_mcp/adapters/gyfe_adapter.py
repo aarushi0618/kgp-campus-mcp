@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from kgp_mcp.adapters.base import SourceAdapter
+from kgp_mcp.adapters.base import SourceAdapter, parse_json_response
 from kgp_mcp.infrastructure.database import ROOT_DIR
 from kgp_mcp.models.campus_entity import CampusEntity
 
@@ -30,7 +30,7 @@ async def _default_gyfe_fetcher(url: str) -> Any:
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
         resp = await client.get(url, headers={"User-Agent": "KGP-Campus-MCP/0.2"})
         resp.raise_for_status()
-        return resp.json()
+        return parse_json_response(resp, "GYFE")
 
 
 class GYFEAdapter(SourceAdapter):

@@ -1,0 +1,80 @@
+[
+  {
+    "date": "12.06.2026",
+    "day": "Friday",
+    "event": "Date of opening of link in ERP for SAIP application for 2nd Yr UG students",
+    "category": "registration"
+  },
+  {
+    "date": "20.07.2026 to 22.07.2026",
+    "day": "Monday to Wednesday",
+    "event": "Autumn Semester Subject Registration for continuing UG/PG students",
+    "category": "registration"
+  },
+  {
+    "date": "23.07.2026",
+    "day": "Thursday",
+    "event": "Commencement of Autumn Semester 2026-27 classes",
+    "category": "academic"
+  },
+  {
+    "date": "15.08.2026",
+    "day": "Saturday",
+    "event": "Independence Day Holiday",
+    "category": "holiday"
+  },
+  {
+    "date": "11.09.2026",
+    "day": "Friday",
+    "event": "Last date for dropping of Additional Subjects (Autumn Semester)",
+    "category": "registration"
+  },
+  {
+    "date": "21.09.2026 to 01.10.2026",
+    "day": "Monday to Thursday",
+    "event": "MID-AUTUMN SEMESTER EXAMINATION for all theory subjects",
+    "category": "exam"
+  },
+  {
+    "date": "02.10.2026",
+    "day": "Friday",
+    "event": "Mahatma Gandhi Jayanti Holiday",
+    "category": "holiday"
+  },
+  {
+    "date": "19.10.2026 to 23.10.2026",
+    "day": "Monday to Friday",
+    "event": "Autumn Mid-Semester / Puja Recess",
+    "category": "holiday"
+  },
+  {
+    "date": "18.11.2026 to 27.11.2026",
+    "day": "Wednesday to Friday",
+    "event": "END-AUTUMN SEMESTER EXAMINATION for all theory subjects",
+    "category": "exam"
+  },
+  {
+    "date": "04.01.2027",
+    "day": "Monday",
+    "event": "Commencement of Spring Semester 2026-27 classes",
+    "category": "academic"
+  },
+  {
+    "date": "26.01.2027",
+    "day": "Tuesday",
+    "event": "Republic Day Holiday",
+    "category": "holiday"
+  },
+  {
+    "date": "22.02.2027 to 05.03.2027",
+    "day": "Monday to Friday",
+    "event": "MID-SPRING SEMESTER EXAMINATION for all theory subjects",
+    "category": "exam"
+  },
+  {
+    "date": "21.04.2027 to 30.04.2027",
+    "day": "Wednesday to Friday",
+    "event": "END-SPRING SEMESTER EXAMINATION for all theory subjects",
+    "category": "exam"
+  }
+]

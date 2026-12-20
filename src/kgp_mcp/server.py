@@ -74,6 +74,7 @@ _calendar_adapter = CalendarAdapter(url="https://www.iitkgp.ac.in/documents/ACAD
 _location_adapter = LocationAdapter(url="https://hmc.iitkgp.ac.in/web/warden/", osm_client=OSMClient())
 _faculty_adapter = FacultyAdapter()
 _gymkhana_events_api = GymkhanaAPIAdapter(is_event=True, limit=100)
+_gymkhana_campus_adapter = GymkhanaCampusAdapter()
 _kronos_adapter = KronosAdapter()
 _metakgp_wiki_adapter = MetaKGPWikiAdapter()
 _iqps_adapter = IQPSAdapter()
@@ -96,6 +97,11 @@ _ADAPTER_REGISTRY: dict[str, tuple[str, Any]] = {
     "locations": ("locations", _location_adapter),
     "faculty": ("faculty", _faculty_adapter),
     "gymkhana_events": ("events", _gymkhana_events_api),
+    "gymkhana_campus": ("events_crawled", _gymkhana_campus_adapter),
+    "gymkhana_awards": ("awards", _gymkhana_llm_adapters["awards"]),
+    "gymkhana_elections": ("elections", _gymkhana_llm_adapters["elections"]),
+    "gymkhana_gc_results": ("gc_results", _gymkhana_llm_adapters["gc_results"]),
+    "crawl4ai": ("public_crawler", _gymkhana_campus_adapter.crawlers["events"]),
     "kronos": ("grade_distribution", _kronos_adapter),
     "metakgp_wiki": ("wiki", _metakgp_wiki_adapter),
     "iqps": ("pyqs", _iqps_adapter),
@@ -376,7 +382,9 @@ async def get_academic_calendar(academic_year: str | None = "2026-27", category:
         if cat and cat not in ("calendar", "all"):
             results = [
                 e for e in results
-                if cat in (e.title or "").lower() or cat in (e.description or "").lower()
+                if cat in (e.title or "").lower()
+                or cat in (e.description or "").lower()
+                or cat in str(e.metadata.get("category", "")).lower()
             ]
         if not results:
             return _make_no_results_entity(
@@ -690,7 +698,6 @@ def ping() -> str:
 
 # ---------------- Events, Halls, Insights, Scheduling ----------------
 EventSubtypeFilter = Literal["election", "cultural", "technical", "sports", "notice"]
-_gymkhana_campus_adapter = GymkhanaCampusAdapter()
 
 
 @mcp.tool()
@@ -1044,6 +1051,11 @@ def get_adapter_health() -> dict[str, Any]:
         "locations": "locations_all",
         "faculty": "faculty_all",
         "gymkhana_events": "gymkhana_events",
+        "gymkhana_campus": "gymkhana_crawled",
+        "gymkhana_awards": "gymkhana_awards",
+        "gymkhana_elections": "gymkhana_elections",
+        "gymkhana_gc_results": "gymkhana_gc_results",
+        "crawl4ai": "crawl4ai",
         "metakgp_wiki": "metakgp_wiki",
         "iqps": "iqps_pyqs",
         "chillzone": "chillzone",

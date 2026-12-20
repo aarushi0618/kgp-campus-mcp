@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from kgp_mcp.adapters.base import SourceAdapter
+from kgp_mcp.adapters.base import SourceAdapter, parse_json_response
 from kgp_mcp.infrastructure.database import ROOT_DIR
 from kgp_mcp.models.campus_entity import CampusEntity
 
@@ -31,7 +31,7 @@ async def _default_json_fetcher(url: str, params: dict[str, Any]) -> dict[str, A
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
         resp = await client.get(url, params=params, headers={"User-Agent": "KGP-Campus-MCP/0.2"})
         resp.raise_for_status()
-        data = resp.json()
+        data = parse_json_response(resp, "MetaKGPWiki")
         return data if isinstance(data, dict) else {}
 
 
